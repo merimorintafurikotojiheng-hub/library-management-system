@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name if me.role == 'librarian' else 'My loans' }}{% endblock %}
+{% block main %}
+{% set staff = me.role == 'librarian' %}
+<div class="head"><h1>{{ person.name if staff else 'My loans' }}</h1>
+  {% if staff %}<div class="actions">
+    {% if person.active %}<a class="button" href="{{ url_for('desk', member=person.id|mcode) }}">Issue a book</a>{% endif %}
+    <a class="button quiet" href="{{ url_for('edit_member', member_id=person.id) }}">Edit</a>
+    {% if person.active %}{{ ui.action(url_for('member_active', member_id=person.id), 'Deactivate', 'Deactivate this account? The member can no longer borrow or sign in.', 'quiet', 'active', '0') }}
+    {% else %}{{ ui.action(url_for('member_active', member_id=person.id), 'Reactivate', '', 'quiet', 'active', '1') }}{% endif %}
+  </div>{% endif %}
+</div>
+<dl class="facts">
+  <div><dt>Member code</dt><dd>{{ person.id|mcode }}</dd></div>
+  <div><dt>Unpaid fines</dt><dd class="{{ 'late-text' if owed }}">{{ owed|money }}</dd></div>
+  {% if staff %}{% for label, text in [('Status', 'Active' if person.active else 'Inactive'), ('Email', person.email), ('Phone', person.phone), ('Address', person.address), ('Joined', person.joined|day)] if text %}
+  <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}{% endif %}
+</dl>
+<section><h2>On loan</h2>
+  {% if loans %}{{ ui.loan_table(loans, show_member=false) }}{% else %}<p class="empty">No books on loan.</p>{% endif %}</section>
+{% if reservations %}<section><h2>Reservations</h2>{{ ui.reservation_table(reservations, show_member=staff) }}</section>{% endif %}
+{% if history %}<section><h2>Returned</h2>{{ ui.loan_table(history, show_member=false) }}</section>{% endif %}
+{% endblock %}

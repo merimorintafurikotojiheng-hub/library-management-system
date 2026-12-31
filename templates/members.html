@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Members{% endblock %}
+{% block main %}
+<div class="head"><h1>Members</h1><a class="button" href="{{ url_for('new_member') }}">Add a member</a></div>
+<form class="search" role="search"><input type="search" name="q" value="{{ q }}" placeholder="Name, email or phone" aria-label="Search members"><button>Search</button></form>
+{% if members %}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Code</th><th>Phone</th><th>Joined</th><th class="num">On loan</th></tr></thead>
+  <tbody>{% for m in members %}
+  <tr><td class="main-cell"><a href="{{ url_for('member', member_id=m.id) }}">{{ m.name }}</a><small>{{ m.email }}{% if not m.active %} (inactive){% endif %}</small></td>
+    <td class="date">{{ m.id|mcode }}</td><td>{{ m.phone }}</td><td class="date">{{ m.joined|day }}</td><td class="num">{{ m.on_loan }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% else %}<p class="empty">No members match.</p>{% endif %}
+{{ ui.pager(page, more) }}
+{% endblock %}

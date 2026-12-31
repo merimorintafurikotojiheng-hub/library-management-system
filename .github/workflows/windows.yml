@@ -1,0 +1,89 @@
+name: Windows installer
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt -r packaging/requirements.txt
+      - run: python -m unittest discover tests
+      - name: Check start.bat, with a broken py command in the way
+        shell: pwsh
+        run: |
+          mkdir fake | Out-Null
+          Set-Content fake/py.cmd "@exit /b 0"
+          $env:PATH = "$pwd\fake;$env:PATH"
+          $p = Start-Process cmd "/c start.bat" -PassThru -NoNewWindow
+          ./packaging/wait.ps1 http://localhost:8000/setup
+          taskkill /T /F /PID $p.Id
+          Remove-Item -Recurse -Force fake, data
+      - name: Install Inno Setup if it is missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - run: python packaging/build.py
+      - name: Install it, open it, and remove it
+        shell: pwsh
+        run: |
+          $name = "Library Management System"
+          $setup = (Get-Item dist/*Setup*.exe).FullName
+          Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\$name"
+          $exe = "$dir\$name.exe"
+          (Get-Item $setup).VersionInfo | Format-List CompanyName, ProductVersion
+          (Get-Item $exe).VersionInfo | Format-List CompanyName, ProductName, ProductVersion
+          Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" |
+            Where-Object DisplayName -like "$name*" | Format-List DisplayName, Publisher
+          $env:LIBRARY_PORT = "8123"
+          $p = Start-Process $exe -PassThru
+          ./packaging/wait.ps1 http://127.0.0.1:8123/setup
+          ./packaging/wait.ps1 http://127.0.0.1:8123/static/style.css
+          Start-Sleep 12
+          $p.Refresh()
+          "Window title: $($p.MainWindowTitle)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $shot = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$pwd\screen.png")
+          # The page's own background colour shows that the window drew the page.
+          $hits = 0
+          for ($x = 0; $x -lt $shot.Width; $x += 10) { for ($y = 0; $y -lt $shot.Height; $y += 10) {
+            $c = $shot.GetPixel($x, $y)
+            if ($c.R -eq 238 -and $c.G -eq 241 -and $c.B -eq 244) { $hits++ }
+          } }
+          "Page background seen at $hits points"
+          if ($hits -lt 500) { throw "The window is open but the page is not showing" }
+          if ($p.MainWindowTitle -ne $name) { throw "The window did not open" }
+          if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000)) { throw "It did not close" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\$name\data\library.db")) { throw "No data file" }
+          Start-Process "$dir\unins000.exe" "/VERYSILENT" -Wait
+          Start-Sleep 3
+          if (Test-Path $exe) { throw "It was not removed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            dist/*Setup*.exe
+            screen.png
+      - name: Publish a release for a new version
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$((Get-Content VERSION).Trim())"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag (Get-Item dist/*Setup*.exe).FullName --target $env:GITHUB_SHA --prerelease --title "Library Management System $tag (test version)" --notes-file packaging/release-notes.md
+          }
+          exit $LASTEXITCODE

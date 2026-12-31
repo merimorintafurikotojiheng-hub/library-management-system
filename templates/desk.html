@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Issue a book{% endblock %}
+{% block main %}
+<h1>Issue a book</h1>
+<form method="post" class="card form">{{ ui.csrf_field() }}
+  {% set member = request.values.member or '' %}{% set book = request.values.book or '' %}
+  {{ ui.input('member', 'Member', member, required=true, hint='Code, email or full name.', extra='list="members" autocomplete="off"' ~ ('' if member else ' autofocus')) }}
+  {{ ui.input('book', 'Book', book, required=true, hint='Code, ISBN or full title.', extra='list="books" autocomplete="off"' ~ (' autofocus' if member and not book else '')) }}
+  <datalist id="members">{% for m in members %}<option value="{{ m.id|mcode }}">{{ m.name }}</option>{% endfor %}</datalist>
+  <datalist id="books">{% for b in books %}<option value="{{ b.id|bcode }}">{{ b.title }}, {{ b.author }}</option>{% endfor %}</datalist>
+  <button>Issue for {{ settings.loan_days }} days</button>
+</form>
+{% endblock %}

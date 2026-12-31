@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+<form method="post" class="card form">{{ ui.csrf_field() }}
+  {{ ui.input('library_name', 'Library name', settings.library_name, required=true) }}
+  <div class="pair">
+    {{ ui.input('loan_days', 'Loan length in days', settings.loan_days, 'number', true, extra='min="1"') }}
+    {{ ui.input('max_loans', 'Books per member', settings.max_loans, 'number', true, extra='min="1"') }}
+    {{ ui.input('max_renewals', 'Renewals per loan', settings.max_renewals, 'number', true, extra='min="0"') }}
+    {{ ui.input('hold_days', 'Days to hold a reserved book', settings.hold_days, 'number', true, extra='min="1"') }}
+    {{ ui.input('fine', 'Fine per day late', '%.2f'|format(settings.fine_per_day / 100), 'number', true, extra='min="0" step="0.01"') }}
+    {{ ui.input('currency', 'Currency symbol', settings.currency) }}
+  </div>
+  <button>Save settings</button>
+</form>
+<section><h2>Librarians</h2>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
+{% for s in staff %}<tr><td>{{ s.name }}</td><td>{{ s.email }}</td><td>{{ 'Active' if s.active else 'Inactive' }}</td>
+<td class="actions">{% if s.id != me.id %}{{ ui.action(url_for('staff_active', user_id=s.id), 'Deactivate' if s.active else 'Reactivate', 'Deactivate this librarian?' if s.active else '', '', 'active', '0' if s.active else '1') }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section><h2>Add a librarian</h2>
+<form method="post" action="{{ url_for('add_staff') }}" class="card form">{{ ui.csrf_field() }}
+  {{ ui.input('name', 'Name', required=true) }}
+  {{ ui.input('email', 'Email', '', 'email', true) }}
+  {{ ui.input('password', 'Password', '', 'password', true, 'At least 8 characters.', 'minlength="8" autocomplete="new-password"') }}
+  <button>Add librarian</button>
+</form></section>
+{% endblock %}

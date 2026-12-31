@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block main %}
+<div class="head"><h1>Dashboard</h1><a class="button" href="{{ url_for('desk') }}">Issue a book</a></div>
+<dl class="stats">
+  <a href="{{ url_for('loans', show='overdue') }}" class="{{ 'alert' if stats.overdue }}"><dt>Overdue</dt><dd>{{ stats.overdue }}</dd></a>
+  <a href="{{ url_for('loans') }}"><dt>On loan</dt><dd>{{ stats.on_loan }}</dd></a>
+  <a href="{{ url_for('books') }}"><dt>Titles</dt><dd>{{ stats.titles }}</dd></a>
+  <a href="{{ url_for('members') }}"><dt>Active members</dt><dd>{{ stats.members }}</dd></a>
+</dl>
+<section>
+  <h2>Due next</h2>
+  {% if due %}{{ ui.loan_table(due) }}{% else %}<p class="empty">Nothing is on loan. Issue a book to start.</p>{% endif %}
+</section>
+{% if ready %}
+<section><h2>Held for collection</h2>{{ ui.reservation_table(ready) }}</section>
+{% endif %}
+{% endblock %}

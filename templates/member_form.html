@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit member' if existing else 'Add a member' }}{% endblock %}
+{% block main %}
+<h1>{{ 'Edit member' if existing else 'Add a member' }}</h1>
+<form method="post" class="card form">{{ ui.csrf_field() }}
+  {{ ui.input('name', 'Name', values.name, required=true) }}
+  {{ ui.input('email', 'Email', values.email, 'email', true) }}
+  {{ ui.input('phone', 'Phone', values.phone, 'tel') }}
+  {{ ui.input('address', 'Address', values.address) }}
+  {{ ui.input('password', 'New password' if existing else 'Password', '', 'password', hint='Leave blank to keep the current one.' if existing else 'Lets the member sign in to see loans, renew and reserve. At least 8 characters.', extra='minlength="8" autocomplete="new-password"') }}
+  <button>Save member</button>
+</form>
+{% endblock %}

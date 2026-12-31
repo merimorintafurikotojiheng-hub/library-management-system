@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Set up{% endblock %}
+{% block main %}
+<div class="card narrow">
+  <h1>Set up your library</h1>
+  <p class="lead">Create the first librarian account. You can add more later.</p>
+  <form method="post">{{ ui.csrf_field() }}
+    {{ ui.input('library_name', 'Library name', request.form.library_name, required=true) }}
+    {{ ui.input('name', 'Your name', request.form.name, required=true) }}
+    {{ ui.input('email', 'Email', request.form.email, 'email', true) }}
+    {{ ui.input('password', 'Password', '', 'password', true, 'At least 8 characters.', 'minlength="8" autocomplete="new-password"') }}
+    <label class="check"><input type="checkbox" name="samples" value="1"> Add sample books, members and loans so I can try it out</label>
+    <button>Create library</button>
+  </form>
+</div>
+{% endblock %}

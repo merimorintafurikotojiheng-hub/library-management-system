@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Reservations{% endblock %}
+{% block main %}
+<h1>Reservations</h1>
+{% if reservations %}{{ ui.reservation_table(reservations) }}
+{% else %}<p class="empty">No open reservations. When every copy of a book is out, you can reserve it from the book's page.</p>{% endif %}
+{% endblock %}

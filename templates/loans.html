@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Loans{% endblock %}
+{% block main %}
+<h1>Loans and returns</h1>
+<nav class="tabs" aria-label="Filter loans">
+  {% for key, label in [('open', 'On loan'), ('overdue', 'Overdue'), ('fines', 'Unpaid fines'), ('returned', 'Returned')] %}
+  <a href="{{ url_for('loans', show=key) }}" {% if show == key %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+<form class="search" role="search"><input type="hidden" name="show" value="{{ show }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="Book title or member name" aria-label="Search loans"><button>Search</button></form>
+{% if loans %}{{ ui.loan_table(loans) }}{% else %}<p class="empty">No loans to show here.</p>{% endif %}
+{{ ui.pager(page, more) }}
+{% endblock %}

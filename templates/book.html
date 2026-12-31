@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ book.title }}{% endblock %}
+{% block main %}
+{% set staff = me.role == 'librarian' %}
+<div class="head"><div><h1>{{ book.title }}</h1><p class="lead">{{ book.author }}</p></div>
+  {% if staff %}<div class="actions">
+    {% if book.available > 0 %}<a class="button" href="{{ url_for('desk', book=book.id|bcode) }}">Issue</a>{% endif %}
+    <a class="button quiet" href="{{ url_for('edit_book', book_id=book.id) }}">Edit</a>
+    {{ ui.action(url_for('remove_book', book_id=book.id), 'Remove', 'Remove this book from the catalogue? Its loan history is kept.', 'quiet') }}
+  </div>{% endif %}
+</div>
+<dl class="facts">
+  <div><dt>Available</dt><dd>{{ book.available }} of {{ book.copies }}</dd></div>
+  <div><dt>Waiting</dt><dd>{{ waiting }}</dd></div>
+  {% for label, text in [('Code', book.id|bcode), ('ISBN', book.isbn), ('Category', book.category), ('Publisher', book.publisher), ('Year', book.year), ('Shelf', book.shelf)] if text %}
+  <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+</dl>
+{% if book.available < 1 %}
+<section><h2>Reserve this book</h2>
+  <form method="post" action="{{ url_for('reserve', book_id=book.id) }}" class="card form">{{ ui.csrf_field() }}
+    <p>Every copy is out or on hold. A reservation holds the next one that comes back for {{ settings.hold_days }} days.</p>
+    {% if staff %}{{ ui.input('member', 'Member', '', required=true, hint='Code, email or full name.') }}{% endif %}
+    <button>Reserve</button>
+  </form></section>
+{% endif %}
+{% if staff %}<section><h2>Recent loans</h2>
+  {% if loans %}{{ ui.loan_table(loans, show_book=false) }}{% else %}<p class="empty">Not borrowed yet.</p>{% endif %}</section>{% endif %}
+{% endblock %}

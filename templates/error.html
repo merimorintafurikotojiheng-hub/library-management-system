@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Problem{% endblock %}
+{% block main %}
+<h1>{{ {404: 'Page not found', 403: 'Librarians only'}.get(error.code, 'That did not work') }}</h1>
+<p>{{ {404: 'It may have been removed, or the address is wrong.', 403: 'Your account can’t open this page.'}.get(error.code, error.description) }}</p>
+<p><a href="{{ url_for('home') }}">Go to the start page</a></p>
+{% endblock %}

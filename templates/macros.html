@@ -1,0 +1,84 @@
+{% macro csrf_field() %}<input type="hidden" name="csrf" value="{{ csrf() }}">{% endmacro %}
+
+{% macro action(url, label, confirm='', style='', name='', value='') %}
+<form method="post" action="{{ url }}" class="inline" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>
+  {{ csrf_field() }}{% if name %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}
+  <button class="{{ style or 'small' }}">{{ label }}</button>
+</form>
+{% endmacro %}
+
+{% macro input(name, label, value='', type='text', required=false, hint='', extra='') %}
+<label class="field"><span>{{ label }}{% if not required %} <em>optional</em>{% endif %}</span>
+  <input name="{{ name }}" type="{{ type }}" value="{{ value if value is not none else '' }}" {% if required %}required{% endif %} {{ extra|safe }}>
+  {% if hint %}<small>{{ hint }}</small>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro stamp(loan) %}
+{% set late = days_late(loan.due) if not loan.returned else 0 %}
+<span class="stamp {{ 'late' if late }}">{{ loan.due|day }}</span>
+{% if late %}<small class="late-text">{{ late }} day{{ '' if late == 1 else 's' }} late</small>{% endif %}
+{% endmacro %}
+
+{% macro loan_table(loans, show_member=true, show_book=true) %}
+{% set staff = me.role == 'librarian' %}
+<div class="scroll"><table>
+  <thead><tr>
+    {% if show_book %}<th>Book</th>{% endif %}{% if show_member %}<th>Member</th>{% endif %}
+    <th>Issued</th><th>Due</th><th>Returned</th><th class="num">Fine</th><th><span class="sr">Actions</span></th>
+  </tr></thead>
+  <tbody>
+  {% for loan in loans %}
+  {% set fine = fine_of(loan) %}
+  <tr>
+    {% if show_book %}<td class="main-cell">{{ loan.title }}<small>{{ loan.author }}</small></td>{% endif %}
+    {% if show_member %}<td><a href="{{ url_for('member', member_id=loan.member_id) }}">{{ loan.member }}</a></td>{% endif %}
+    <td class="date">{{ loan.issued|day }}</td>
+    <td>{{ stamp(loan) }}</td>
+    <td class="date">{{ loan.returned|day or 'On loan' }}</td>
+    <td class="num">{% if fine %}{{ fine|money }}<small>{{ 'so far' if not loan.returned else 'paid' if loan.fine_paid else 'unpaid' }}</small>{% endif %}</td>
+    <td class="actions">
+      {% if not loan.returned %}
+        {% if staff %}{{ action(url_for('return_loan', loan_id=loan.id), 'Return') }}{% endif %}
+        {% if not days_late(loan.due) %}{{ action(url_for('renew_loan', loan_id=loan.id), 'Renew') }}{% endif %}
+      {% elif staff and loan.fine and not loan.fine_paid %}
+        {{ action(url_for('pay_fine', loan_id=loan.id), 'Mark paid') }}
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+
+{% macro reservation_table(reservations, show_member=true) %}
+<div class="scroll"><table>
+  <thead><tr><th>Book</th>{% if show_member %}<th>Member</th>{% endif %}<th>Reserved</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead>
+  <tbody>
+  {% for r in reservations %}
+  <tr>
+    <td class="main-cell"><a href="{{ url_for('book', book_id=r.book_id) }}">{{ r.title }}</a></td>
+    {% if show_member %}<td><a href="{{ url_for('member', member_id=r.member_id) }}">{{ r.member }}</a></td>{% endif %}
+    <td class="date">{{ r.created|day }}</td>
+    <td>{% if r.status == 'ready' %}Ready, held until {{ r.expires|day }}{% else %}Waiting for a copy{% endif %}</td>
+    <td class="actions">
+      {% if show_member and r.status == 'ready' %}<a class="button small" href="{{ url_for('desk', member=r.member_id|mcode, book=r.book_id|bcode) }}">Issue</a>{% endif %}
+      {{ action(url_for('cancel_reservation', reservation_id=r.id), 'Cancel', 'Cancel this reservation?') }}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+
+{% macro pager(page, more) %}
+{% if page > 1 or more %}
+{% set args = request.args.to_dict() %}
+{% set _ = args.pop('page', None) %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a href="{{ url_for(request.endpoint, page=page - 1, **args) }}">Previous</a>{% endif %}
+  <span>Page {{ page }}</span>
+  {% if more %}<a href="{{ url_for(request.endpoint, page=page + 1, **args) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

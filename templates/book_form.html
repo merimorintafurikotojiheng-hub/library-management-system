@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit book' if existing else 'Add a book' }}{% endblock %}
+{% block main %}
+<h1>{{ 'Edit book' if existing else 'Add a book' }}</h1>
+<form method="post" class="card form">{{ ui.csrf_field() }}
+  {{ ui.input('title', 'Title', values.title, required=true) }}
+  {{ ui.input('author', 'Author', values.author, required=true) }}
+  <div class="pair">
+    {{ ui.input('copies', 'Copies', values.copies, 'number', true, extra='min="1"') }}
+    {{ ui.input('isbn', 'ISBN', values.isbn) }}
+    {{ ui.input('category', 'Category', values.category, extra='list="categories"') }}
+    {{ ui.input('shelf', 'Shelf', values.shelf) }}
+    {{ ui.input('publisher', 'Publisher', values.publisher) }}
+    {{ ui.input('year', 'Year', values.year, 'number') }}
+  </div>
+  <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+  <button>Save book</button>
+</form>
+{% endblock %}

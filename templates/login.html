@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block main %}
+<div class="card narrow">
+  <h1>{{ settings.library_name }}</h1>
+  <form method="post">{{ ui.csrf_field() }}
+    {{ ui.input('email', 'Email', request.form.email, 'email', true, extra='autocomplete="username" autofocus') }}
+    {{ ui.input('password', 'Password', '', 'password', true, extra='autocomplete="current-password"') }}
+    <button>Sign in</button>
+  </form>
+  <p class="muted">Members: ask a librarian to give you a password.</p>
+</div>
+{% endblock %}
