@@ -11,12 +11,45 @@
     {{ ui.input('hold_days', 'Days to hold a reserved book', settings.hold_days, 'number', true, extra='min="1"') }}
     {{ ui.input('fine', 'Fine per day late', '%.2f'|format(settings.fine_per_day / 100), 'number', true, extra='min="0" step="0.01"') }}
     {{ ui.input('currency', 'Currency symbol', settings.currency) }}
+    {{ ui.input('remind_days', 'Remind this many days before the due date', settings.remind_days, 'number', true, extra='min="0"') }}
+    {{ ui.input('min_copies', 'Suggest an order below this many copies', settings.min_copies, 'number', true, extra='min="0"') }}
   </div>
+  <label class="check"><input type="checkbox" name="allow_signup" {% if settings.allow_signup %}checked{% endif %}> Let people ask for a member account on the sign-in page</label>
+  <label class="check"><input type="checkbox" name="share_network" {% if settings.share_network %}checked{% endif %}> Let other computers on this network open the library</label>
+  <p class="muted">{% if network_url %}Others can open it at <strong>{{ network_url }}</strong> while this program is open.{% elif desktop %}Sharing starts the next time you open the program. Windows may ask you to allow it.{% else %}This works in the Windows program.{% endif %} The connection isn't encrypted, so share only on a network you trust.</p>
   <button>Save settings</button>
 </form>
+<section><h2>Email notices</h2>
+<form method="post" action="{{ url_for('email_settings') }}" class="card form">{{ ui.csrf_field() }}
+  <p>Members always see notices in the app. Fill this in to email them too. Your email provider's help pages list these details. Leave the mail server empty to turn email off.</p>
+  {% if settings.email_problem %}<p class="notice error">The last attempt failed: {{ settings.email_problem }}</p>{% endif %}
+  <div class="pair">
+    {{ ui.input('smtp_host', 'Mail server', settings.smtp_host) }}
+    {{ ui.input('smtp_port', 'Port', settings.smtp_port, 'number', true) }}
+    {{ ui.input('smtp_user', 'User name', settings.smtp_user) }}
+    {{ ui.input('smtp_password', 'Password', '', 'password', hint='Saved. Leave blank to keep it.' if settings.smtp_password else '', extra='autocomplete="off"') }}
+  </div>
+  {{ ui.input('smtp_from', 'Send from this address', settings.smtp_from, 'email') }}
+  <button>Save and send me a test</button>
+</form></section>
+<section><h2>Connect other systems</h2>
+<form method="post" action="{{ url_for('new_key') }}" class="card form">{{ ui.csrf_field() }}
+  <p>A key lets another program, such as a school system, read your library. It can't change anything.</p>
+  {{ ui.input('name', 'What is it for?', required=true) }}
+  <label class="check"><input type="checkbox" name="people"> Also let it read members and loans</label>
+  <button>Make a key</button>
+</form>
+{% if keys %}<div class="scroll after"><table><thead><tr><th>Name</th><th>Can read</th><th>Last used</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
+{% for k in keys %}<tr><td>{{ k.name }}</td><td>{{ 'Books, members and loans' if k.people else 'Books' }}</td><td class="date">{{ k.last_used|day or 'Never' }}</td>
+<td class="actions">{{ ui.action(url_for('remove_key', key_id=k.id), 'Remove', 'Remove this key? Programs that use it will stop working.') }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}</section>
+<section><h2>Backup</h2>
+<form method="post" action="{{ url_for('backup') }}" class="card form">{{ ui.csrf_field() }}
+  <p>Download a complete copy of the library. It contains personal details, so keep it somewhere safe.</p>
+  <button>Download a backup</button></form></section>
 <section><h2>Librarians</h2>
-<div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
-{% for s in staff %}<tr><td>{{ s.name }}</td><td>{{ s.email }}</td><td>{{ 'Active' if s.active else 'Inactive' }}</td>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
+{% for s in staff %}<tr><td>{{ s.name }}</td><td>{{ s.email }}</td><td>{{ 'Administrator' if s.admin else 'Librarian' }}</td><td>{{ 'Active' if s.active else 'Inactive' }}</td>
 <td class="actions">{% if s.id != me.id %}{{ ui.action(url_for('staff_active', user_id=s.id), 'Deactivate' if s.active else 'Reactivate', 'Deactivate this librarian?' if s.active else '', '', 'active', '0' if s.active else '1') }}{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></section>
 <section><h2>Add a librarian</h2>
@@ -24,6 +57,7 @@
   {{ ui.input('name', 'Name', required=true) }}
   {{ ui.input('email', 'Email', '', 'email', true) }}
   {{ ui.input('password', 'Password', '', 'password', true, 'At least 8 characters.', 'minlength="8" autocomplete="new-password"') }}
+  <label class="check"><input type="checkbox" name="admin"> Administrator: can change settings, librarians and connections</label>
   <button>Add librarian</button>
 </form></section>
 {% endblock %}

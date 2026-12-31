@@ -1,4 +1,8 @@
+import io
+import os
 import re
+import socket
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -8,6 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import desktop
+import jobs
 import library as lib
 from app import create_app
 
@@ -202,7 +208,10 @@ class Web(Base):
                      "/loans?show=fines&q=x", "/reservations", "/books", "/books?q=the&free=1",
                      "/books/1", "/books/1/edit", "/books/new", "/members", "/members/1",
                      "/members/1/edit", "/members/new", "/reports", "/settings", "/password",
-                     "/export/books.csv", "/export/members.csv", "/export/loans.csv"):
+                     "/export/books.csv", "/export/members.csv", "/export/loans.csv",
+                     "/export/orders.csv", "/stock", "/orders/new", "/orders/new?book_id=1",
+                     "/import", "/activity", "/reports?span=month", "/reports?span=all",
+                     "/books?q=nelson+history&from=1990&to=2000&sort=popular"):
             with self.subTest(path):
                 self.assertEqual(self.web.get(path).status_code, 200)
         for path in ("/books/999", "/members/999", "/loans?show=nope", "/export/users.csv"):
@@ -227,6 +236,7 @@ class Web(Base):
         self.set_up_library()
         ann = self.member_client()
         for path in ("/members", "/desk", "/loans", "/reports", "/settings", "/export/loans.csv",
+                     "/stock", "/orders/new", "/import", "/activity",
                      f"/members/{self.ann}", "/books/new"):
             with self.subTest(path):
                 self.assertEqual(ann.get(path).status_code, 403)
@@ -258,7 +268,8 @@ class Web(Base):
     def test_settings(self):
         self.set_up_library()
         good = dict(library_name="Town", currency="€", loan_days="7", max_loans="1",
-                    max_renewals="0", hold_days="2", fine="1.10")
+                    max_renewals="0", hold_days="2", fine="1.10", min_copies="2",
+                    remind_days="3")
         for bad in ("nan", "inf", "-1", "x"):
             self.assertIn("must be an amount", self.post("/settings", **{**good, "fine": bad}).text)
         self.assertIn("Settings saved", self.post("/settings", **good).text)
@@ -277,6 +288,253 @@ class Web(Base):
         link = re.search(r'href="([^"]*page=2[^"]*)"', page)[1].replace("&amp;", "&")
         self.assertIn("q=Vol", link)
         self.assertEqual(self.web.get(link).text.count("main-cell"), 5)
+
+    def test_join_needs_approval(self):
+        self.set_up_library()
+        eve = self.app.test_client()
+        details = dict(name="Eve", email="eve@example.com", password="eve-password")
+        self.assertIn("once a librarian approves", self.post("/join", eve, **details).text)
+        self.assertIn("already has an account", self.post("/join", eve, **details).text)
+        self.assertIn("not approved", self.post("/login", eve, **details).text)
+        user = self.db.execute("SELECT id FROM users WHERE name = 'Eve'").fetchone()[0]
+        self.assertIn("1 account request", self.web.get("/").text)
+        self.refused("not active", lib.issue, self.book, user)
+        self.assertIn("approved", self.post(f"/members/{user}/active", active="1").text)
+        self.assertIn("My loans", self.post("/login", eve, **details).text)
+        # Approved accounts can't be deleted as if they were requests.
+        self.assertIn("already closed", self.post(f"/members/{user}/decline").text)
+
+    def test_join_can_be_turned_off(self):
+        self.set_up_library()
+        self.db.execute("UPDATE settings SET allow_signup = 0")
+        self.assertEqual(self.app.test_client().get("/join").status_code, 302)
+
+    def test_wrong_passwords_are_slowed_down(self):
+        self.set_up_library()
+        other = self.app.test_client()
+        for _ in range(5):
+            self.assertEqual(self.post("/login", other, email="lee@example.com",
+                                       password="no").status_code, 401)
+        self.assertEqual(self.post("/login", other, email="LEE@example.com",
+                                   password="long-enough").status_code, 429)
+
+    def test_profile_and_suggestions(self):
+        self.set_up_library()
+        lib.add_sample_data(self.db)
+        ann = self.member_client()
+        page = self.post("/profile", ann, email="ann@example.com", phone="1",
+                         favourites="Computing", name="Hacked")
+        self.assertIn("details are saved", page.text)
+        row = self.db.execute("SELECT * FROM users WHERE id = ?", (self.ann,)).fetchone()
+        self.assertEqual((row["name"], row["favourites"], row["email_notices"]),
+                         ("Ann", "Computing", 0))
+        self.assertIn("Mythical Man-Month", ann.get("/").text)
+
+    def test_librarian_who_is_not_an_administrator(self):
+        self.set_up_library()
+        self.post("/staff", name="Sam", email="sam@example.com", password="sam-password")
+        sam = self.app.test_client()
+        self.post("/login", sam, email="sam@example.com", password="sam-password")
+        self.assertEqual(sam.get("/members").status_code, 200)
+        for path in ("/settings", "/activity"):
+            self.assertEqual(sam.get(path).status_code, 403)
+        for path in ("/settings", "/staff", "/keys", "/backup", "/settings/email"):
+            self.assertEqual(self.post(path, sam).status_code, 403)
+
+    def test_orders_through_the_screens(self):
+        self.set_up_library()
+        self.post("/orders/new", title="Fresh", author="N", quantity="2", cost="9.50")
+        order = self.db.execute("SELECT * FROM orders").fetchone()
+        self.assertEqual(order["cost"], 950)
+        self.assertIn("is in the catalogue", self.post(f"/orders/{order['id']}/receive").text)
+        self.assertIn("already closed", self.post(f"/orders/{order['id']}/receive").text)
+        self.assertIn("Received the order for “Fresh”", self.web.get("/activity").text)
+
+    def upload(self, kind, text):
+        with self.web.session_transaction() as s:
+            token = s["csrf"]
+        return self.web.post("/import", follow_redirects=True, data={
+            "csrf": token, "kind": kind, "file": (io.BytesIO(text.encode()), "x.csv")})
+
+    def test_import(self):
+        self.set_up_library()
+        self.web.get("/import")
+        page = self.upload("books", "\ufeffTitle;Author;ISBN;Copies\nOne;A;111;2\nTwo;B;;\n")
+        self.assertIn("Added 2 books", page.text)
+        page = self.upload("books", "title,author,isbn\nOne,A,1-1-1\nThree,C,\n")
+        self.assertIn("Skipped 1", page.text)
+        before = self.db.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        page = self.upload("books", "title,author,copies\nFour,D,1\nFive,,1\nSix,E,lots\n")
+        self.assertIn("Line 3: author is missing", page.text)
+        self.assertIn("Line 4: copies must be", page.text)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM books").fetchone()[0], before)
+        self.assertIn("Added 1 members", self.upload(
+            "members", "name,email\nZed,zed@example.com\nAnn,ANN@example.com\n").text)
+        self.assertIn("Choose a CSV", self.upload("books", "").text)
+
+    def test_export_can_be_imported_again(self):
+        self.set_up_library()
+        self.add_book("=1+1", 1)
+        text = self.web.get("/export/books.csv").text
+        self.db.execute("DELETE FROM books")
+        self.web.get("/import")
+        self.assertIn("Added 2 books", self.upload("books", text).text)
+        self.assertTrue(self.db.execute("SELECT 1 FROM books WHERE title = '=1+1'").fetchone())
+
+    def test_api(self):
+        self.set_up_library()
+        page = self.post("/keys", name="School").text
+        books = {"Authorization": "Bearer " + re.search(r'value="(lib_[^"]+)"', page)[1]}
+        page = self.post("/keys", name="Office", people="on").text
+        people = {"Authorization": "Bearer " + re.search(r'value="(lib_[^"]+)"', page)[1]}
+        other = self.app.test_client()
+        self.assertEqual(other.get("/api/books").status_code, 401)
+        self.assertEqual(self.web.get("/api/members").status_code, 401)
+        self.assertEqual(other.get("/api/books", headers=books).json["items"][0]["title"], "Solo")
+        self.assertEqual(other.get(f"/api/books/{self.book}", headers=books).json["available"], 1)
+        self.assertEqual(other.get("/api/books/99", headers=books).status_code, 404)
+        self.assertEqual(other.get("/api/members", headers=books).status_code, 403)
+        self.assertEqual(len(other.get("/api/members", headers=people).json["items"]), 3)
+        self.assertNotIn("password", other.get("/api/members", headers=people).text)
+        self.assertEqual(other.get("/api/loans", headers=people).status_code, 200)
+        self.assertEqual(other.post("/api/books", headers=people).status_code, 405)
+        self.post("/keys/1/remove")
+        self.assertEqual(other.get("/api/books", headers=books).status_code, 401)
+
+    def test_backup_opens(self):
+        self.set_up_library()
+        data = self.post("/backup").data
+        copy = sqlite3.connect(":memory:")
+        self.addCleanup(copy.close)
+        copy.deserialize(data)
+        self.assertEqual(copy.execute("SELECT COUNT(*) FROM books").fetchone()[0], 1)
+
+
+class Stock(Base):
+    def order(self, **values):
+        lib.place_order(self.db, {"book_id": None, "title": "T", "author": "A", "isbn": None,
+                                  "category": "", "supplier": "", "quantity": 2, "cost": 0,
+                                  **values})
+        return self.db.execute("SELECT MAX(id) FROM orders").fetchone()[0]
+
+    def test_received_copies_go_to_people_waiting(self):
+        lib.issue(self.db, self.book, self.ann)
+        lib.reserve(self.db, self.book, self.ben)
+        self.assertEqual([r["id"] for r in lib.reorder_list(self.db)], [self.book])
+        order = self.order(book_id=self.book)
+        self.assertEqual(lib.reorder_list(self.db)[0]["on_order"], 2)
+        self.assertEqual(lib.receive_order(self.db, order), self.book)
+        self.assertEqual(self.statuses(), ["ready"])
+        self.assertEqual(lib.get_book(self.db, self.book)["available"], 1)
+
+    def test_order_for_a_removed_book_makes_a_new_one(self):
+        order = self.order(book_id=self.book)
+        lib.archive_book(self.db, self.book)
+        new = lib.receive_order(self.db, order)
+        self.assertNotEqual(new, self.book)
+        self.assertEqual(lib.get_book(self.db, new)["copies"], 2)
+
+    def test_cancelled_order_adds_nothing(self):
+        order = self.order()
+        lib.cancel_order(self.db, order)
+        self.refused("already closed", lib.receive_order, order)
+
+
+class FakeMail:
+    def __init__(self, refuse=()):
+        self.sent, self.refuse = [], refuse
+
+    def send_message(self, message):
+        if message["To"] in self.refuse:
+            raise jobs.smtplib.SMTPRecipientsRefused({})
+        self.sent.append((message["To"], message["Subject"]))
+
+    def close(self):
+        pass
+
+
+class Notices(Base):
+    def keys(self):
+        return [r[0].split(":")[0] for r in self.db.execute("SELECT key FROM notices ORDER BY id")]
+
+    def test_notices_go_out_once_each(self):
+        lib.issue(self.db, self.book, self.ann)
+        for days, expected in ((11, []), (1, ["soon"]), (1, ["soon"]), (1, ["soon"]),
+                               (1, ["soon", "late"]), (6, ["soon", "late"]),
+                               (1, ["soon", "late", "late"])):
+            self.wait(days)
+            lib.make_notices(self.db)
+            lib.make_notices(self.db)
+            self.assertEqual(self.keys(), expected)
+
+    def test_hold_notice(self):
+        lib.issue(self.db, self.book, self.ann)
+        lib.reserve(self.db, self.book, self.ben)
+        lib.return_loan(self.db, self.loan_of(self.ann)["id"])
+        row = self.db.execute("SELECT * FROM notices").fetchone()
+        self.assertEqual((row["member_id"], row["email"]), (self.ben, "none"))
+
+    def test_email(self):
+        self.db.execute("UPDATE settings SET smtp_host = 'mail.test', smtp_from = 'a@b.test'")
+        self.db.execute("UPDATE users SET email_notices = 0 WHERE id = ?", (self.cat,))
+        for member in (self.ann, self.ben, self.cat):
+            lib.issue(self.db, self.add_book(f"For {member}", 1), member)
+        self.wait(13)
+        path = self.app.config["DATABASE"]
+
+        def states():
+            return [r[0] for r in self.db.execute("SELECT email FROM notices ORDER BY member_id")]
+        with mock.patch.object(jobs, "open_mail", side_effect=OSError("no server")):
+            jobs.run_once(path)
+        self.assertEqual(states(), ["waiting", "waiting", "none"])
+        self.assertEqual(lib.get_settings(self.db)["email_problem"], "no server")
+        mail = FakeMail(refuse=("Ben@example.com",))
+        with mock.patch.object(jobs, "open_mail", return_value=mail):
+            jobs.run_once(path)
+            jobs.run_once(path)
+        self.assertEqual(states(), ["sent", "failed", "none"])
+        self.assertEqual(mail.sent, [("Ann@example.com", "My Library: A book is due soon")])
+        self.assertEqual(lib.get_settings(self.db)["email_problem"], "")
+
+
+class Desktop(Base):
+    def test_network_sharing_is_a_choice_and_a_busy_port_is_avoided(self):
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            port = busy.getsockname()[1]
+            with mock.patch.dict(os.environ, LIBRARY_PORT=str(port)):
+                busy.listen()
+                server = desktop.open_server(self.app)
+                self.assertNotEqual(server.effective_port, str(port))
+                server.close()
+                busy.close()
+                server = desktop.open_server(self.app)
+                self.assertEqual((server.effective_host, server.effective_port),
+                                 ("127.0.0.1", str(port)))
+                self.assertNotIn("NETWORK_URL", self.app.config)
+                server.close()
+                self.db.execute("UPDATE settings SET share_network = 1")
+                server = desktop.open_server(self.app)
+                self.assertEqual(server.effective_host, "0.0.0.0")
+                self.assertIn("NETWORK_URL", self.app.config)
+                server.close()
+
+
+class Upgrade(unittest.TestCase):
+    def test_version_1_0_file_keeps_its_data(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            old = lib.connect(Path(folder) / "library.db")
+            old.executescript(lib.SCHEMA)
+            old.execute("INSERT INTO users (role, name, email, joined)"
+                        " VALUES ('librarian', 'Old', 'old@example.com', '2026-01-01')")
+            old.execute("INSERT INTO books (title, author, copies) VALUES ('Kept', 'A', 1)")
+            old.close()
+            create_app(folder)
+            create_app(folder)
+            db = lib.connect(Path(folder) / "library.db")
+            self.assertEqual(db.execute("SELECT admin FROM users").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT title FROM books").fetchone()[0], "Kept")
+            db.close()
 
 
 if __name__ == "__main__":

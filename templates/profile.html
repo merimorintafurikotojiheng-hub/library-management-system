@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}My details{% endblock %}
+{% block main %}
+<h1>My details</h1>
+<form method="post" class="card form">{{ ui.csrf_field() }}
+  {{ ui.input('email', 'Email', me.email, 'email', true, 'You sign in with this address.') }}
+  {{ ui.input('phone', 'Phone', me.phone, 'tel') }}
+  {{ ui.input('address', 'Address', me.address) }}
+  {% if categories %}<fieldset><legend>Favourite categories</legend><p class="muted">We suggest books from these.</p>
+    {% for c in categories %}<label class="check"><input type="checkbox" name="favourites" value="{{ c }}" {% if c in favourites %}checked{% endif %}> {{ c }}</label>{% endfor %}</fieldset>{% endif %}
+  <label class="check"><input type="checkbox" name="email_notices" {% if me.email_notices %}checked{% endif %}> Email me about due dates and reservations</label>
+  <button>Save my details</button>
+</form>
+{% endblock %}

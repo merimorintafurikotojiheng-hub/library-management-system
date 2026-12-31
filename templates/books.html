@@ -1,12 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Books{% endblock %}
 {% block main %}
-<div class="head"><h1>Books</h1>{% if me.role == 'librarian' %}<a class="button" href="{{ url_for('new_book') }}">Add a book</a>{% endif %}</div>
+{% set args = request.args %}
+<div class="head"><h1>Books</h1>{% if me.role == 'librarian' %}<div class="actions"><a class="button quiet" href="{{ url_for('import_list') }}">Import a list</a><a class="button" href="{{ url_for('new_book') }}">Add a book</a></div>{% endif %}</div>
 <form class="search" role="search">
-  <input type="search" name="q" value="{{ q }}" placeholder="Title, author or ISBN" aria-label="Search books">
+  <input type="search" name="q" value="{{ args.q }}" placeholder="Any words from the title, author, category, publisher or ISBN" aria-label="Search books">
   <select name="category" aria-label="Category"><option value="">All categories</option>
-    {% for c in categories %}<option {% if c == category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
-  <label class="check"><input type="checkbox" name="free" value="1" {% if request.args.free %}checked{% endif %}> On the shelf</label>
+    {% for c in categories %}<option {% if c == args.category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+  <span class="years">Year <input name="from" inputmode="numeric" maxlength="4" value="{{ args.get('from', '') }}" aria-label="From year"> to <input name="to" inputmode="numeric" maxlength="4" value="{{ args.to }}" aria-label="To year"></span>
+  <label class="sort">Sort by <select name="sort">{% for key, (label, _) in sorts.items() %}<option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label class="check"><input type="checkbox" name="free" value="1" {% if args.free %}checked{% endif %}> On the shelf</label>
   <button>Search</button>
 </form>
 {% if books %}

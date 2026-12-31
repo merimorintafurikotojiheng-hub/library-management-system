@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Order a book{% endblock %}
+{% block main %}
+<h1>Order {{ 'more copies' if linked else 'a book' }}</h1>
+<form method="post" class="card form">{{ ui.csrf_field() }}
+  {% if linked %}<input type="hidden" name="book_id" value="{{ linked.id }}">{% endif %}
+  {{ ui.input('title', 'Title', values.title, required=true) }}
+  {{ ui.input('author', 'Author', values.author, required=true) }}
+  <div class="pair">
+    {{ ui.input('quantity', 'Copies', values.quantity or 1, 'number', true, extra='min="1"') }}
+    {{ ui.input('cost', 'Cost of one copy', values.cost, 'number', extra='min="0" step="0.01"') }}
+    {{ ui.input('supplier', 'Supplier', values.supplier) }}
+    {{ ui.input('isbn', 'ISBN', values.isbn) }}
+    {{ ui.input('category', 'Category', values.category, extra='list="categories"') }}
+  </div>
+  <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+  <button>Record order</button>
+  <p class="muted">This keeps a record for you. It doesn't contact the supplier.</p>
+</form>
+{% endblock %}

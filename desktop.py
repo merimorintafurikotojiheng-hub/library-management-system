@@ -1,6 +1,7 @@
 """The Windows program: runs the library and shows it in its own window."""
 import ctypes
 import os
+import socket
 import sys
 import threading
 import webbrowser
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from waitress.server import create_server
 
+import jobs
+import library as lib
 from app import create_app
 
 NAME = "Library Management System"
@@ -44,10 +47,47 @@ def message(text, icon=0x40):
         input(text)
 
 
+def network_address():
+    """This computer's address on the local network. Nothing is sent."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.168.0.1", 9))
+            return probe.getsockname()[0]
+        except OSError:
+            return socket.gethostname()
+
+
+def is_free(port):
+    """Windows can let two programs share a port, so check that nobody answers there."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        return probe.connect_ex(("127.0.0.1", port)) != 0
+
+
+def open_server(app):
+    """Listen on this computer only, unless an administrator chose to share the library."""
+    db = lib.connect(app.config["DATABASE"])
+    shared = lib.get_settings(db)["share_network"]
+    db.close()
+    port = int(os.environ.get("LIBRARY_PORT", "8000"))
+    if is_free(port):
+        try:
+            server = create_server(app, host="0.0.0.0" if shared else "127.0.0.1", port=port,
+                                   threads=8)
+            if shared:
+                app.config["NETWORK_URL"] = f"http://{network_address()}:{port}"
+            return server
+        except OSError:
+            pass
+    # Another program has the port, so take any free one, for this computer only.
+    return create_server(app, host="127.0.0.1", port=0, threads=8)
+
+
 def main():
-    # Port 0 lets the system pick a free one, so nothing else can be in the way.
-    port = int(os.environ.get("LIBRARY_PORT", "0"))
-    server = create_server(create_app(data_dir()), host="127.0.0.1", port=port)
+    app = create_app(data_dir())
+    app.config["DESKTOP"] = True
+    server = open_server(app)
+    jobs.start(app)
     threading.Thread(target=server.run, daemon=True).start()
     url = f"http://127.0.0.1:{server.effective_port}"
     if has_webview2():

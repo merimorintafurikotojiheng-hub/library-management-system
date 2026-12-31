@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}New key{% endblock %}
+{% block main %}
+<h1>Key for {{ name }}</h1>
+<div class="card form"><p><strong>Copy this key now.</strong> It isn't shown again.</p>
+  <p><input class="key" readonly value="{{ key }}" aria-label="Key"></p>
+  <p>The other program sends it with each request, for example:</p>
+  <pre>GET {{ request.host_url }}api/books?q=history
+Authorization: Bearer {{ key[:8] }}…</pre>
+  <p class="muted">The README lists every address it can read.</p>
+  <a class="button" href="{{ url_for('settings') }}">Back to settings</a></div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Ask for an account{% endblock %}
+{% block main %}
+<div class="card narrow">
+  <h1>Ask for a member account</h1>
+  <p class="lead">A librarian will check your request before you can sign in.</p>
+  <form method="post">{{ ui.csrf_field() }}
+    {{ ui.input('name', 'Name', request.form.name, required=true, extra='autocomplete="name"') }}
+    {{ ui.input('email', 'Email', request.form.email, 'email', true, extra='autocomplete="email"') }}
+    {{ ui.input('phone', 'Phone', request.form.phone, 'tel') }}
+    {{ ui.input('address', 'Address', request.form.address) }}
+    {{ ui.input('password', 'Password', '', 'password', true, 'At least 8 characters.', 'minlength="8" autocomplete="new-password"') }}
+    <button>Send request</button>
+  </form>
+  <p class="muted"><a href="{{ url_for('login') }}">Back to sign in</a></p>
+</div>
+{% endblock %}

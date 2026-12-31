@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Activity log{% endblock %}
+{% block main %}
+<h1>Activity log</h1>
+<form class="search" role="search"><input type="search" name="q" value="{{ q }}" placeholder="Librarian, book or member" aria-label="Search the log"><button>Search</button></form>
+{% if entries %}<div class="scroll"><table><thead><tr><th>When</th><th>Librarian</th><th>What happened</th></tr></thead><tbody>
+{% for e in entries %}<tr><td class="date">{{ e.at[:10]|day }}, {{ e.at[11:16] }}</td><td>{{ e.who }}</td><td>{{ e.what }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="empty">Nothing recorded here yet.</p>{% endif %}
+{{ ui.pager(page, more) }}
+{% endblock %}

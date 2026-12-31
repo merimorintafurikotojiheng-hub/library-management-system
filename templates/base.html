@@ -14,9 +14,9 @@
 <header class="side">
   <a class="brand" href="{{ url_for('home') }}">{{ settings.library_name }}</a>
   {% if me.role == 'librarian' %}
-    {% set nav = [('home', 'Dashboard'), ('desk', 'Issue a book'), ('loans', 'Loans and returns'), ('reservations', 'Reservations'), ('books', 'Books'), ('members', 'Members'), ('reports', 'Reports'), ('settings', 'Settings')] %}
+    {% set nav = [('home', 'Dashboard'), ('desk', 'Issue a book'), ('loans', 'Loans and returns'), ('reservations', 'Reservations'), ('books', 'Books'), ('members', 'Members'), ('stock', 'Stock and orders'), ('reports', 'Reports')] + ([('settings', 'Settings'), ('activity', 'Activity log')] if me.admin else []) %}
   {% else %}
-    {% set nav = [('home', 'My loans'), ('books', 'Books')] %}
+    {% set nav = [('home', 'My loans'), ('books', 'Books'), ('profile', 'My details')] %}
   {% endif %}
   <nav aria-label="Main">
     {% for endpoint, label in nav %}

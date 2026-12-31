@@ -5,16 +5,22 @@
 {% if items %}{% set top = items|map(attribute='n')|max %}
 <table class="ranking"><thead class="sr"><tr><th>{{ label }}</th><th>Loans</th></tr></thead><tbody>
 {% for r in items %}<tr><td>{{ caller(r) }}</td><td><span class="bar"><meter min="0" max="{{ top }}" value="{{ r.n }}"></meter>{{ r.n }}</span></td></tr>{% endfor %}
-</tbody></table>{% else %}<p class="empty">No loans yet.</p>{% endif %}</section>
+</tbody></table>{% else %}<p class="empty">No loans in this period.</p>{% endif %}</section>
 {% endmacro %}
 {% block main %}
 <h1>Reports</h1>
-<dl class="facts"><div><dt>Fines collected</dt><dd>{{ collected|money }}</dd></div><div><dt>Fines unpaid</dt><dd>{{ owed|money }}</dd></div></dl>
+<nav class="tabs" aria-label="Period">{% for key, label in [('month', 'Last 30 days'), ('year', 'Last 12 months'), ('all', 'All time')] %}
+  <a href="{{ url_for('reports', span=key) }}" {% if span == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<dl class="facts">
+  {% for label, text in [('Books issued', stats.issued), ('Books returned', stats.returned), ('Returned on time', stats.on_time ~ '%' if stats.on_time is not none else 'No returns yet'), ('Fines collected', stats.collected|money), ('Fines unpaid now', stats.owed|money), ('Spent on orders', stats.spent|money)] %}
+  <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+</dl>
 <div class="columns">
 {% call(r) ranking('Most borrowed books', popular, 'Book') %}{{ r.title }}{% endcall %}
-{% call(r) ranking('Most active members', readers, 'Member') %}<a href="{{ url_for('member', member_id=r.id) }}">{{ r.name }}</a>{% endcall %}
+{% call(r) ranking('Most borrowed categories', genres, 'Category') %}{{ r.name }}{% endcall %}
 {% call(r) ranking('Loans by month', months, 'Month') %}{{ (r.month ~ '-01')|day|replace('01 ', '', 1) }}{% endcall %}
+{% call(r) ranking('Most active members', readers, 'Member') %}<a href="{{ url_for('member', member_id=r.id) }}">{{ r.name }}</a>{% endcall %}
 <section><h2>Download as a spreadsheet</h2>
-  <p class="actions">{% for name in ['books', 'members', 'loans'] %}<a class="button quiet" href="{{ url_for('export', name=name) }}">{{ name|capitalize }} (CSV)</a>{% endfor %}</p></section>
+  <p class="actions">{% for name in ['books', 'members', 'loans', 'orders'] %}<a class="button quiet" href="{{ url_for('export', name=name) }}">{{ name|capitalize }} (CSV)</a>{% endfor %}</p></section>
 </div>
 {% endblock %}

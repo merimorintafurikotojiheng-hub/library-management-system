@@ -8,6 +8,6 @@
     {{ ui.input('password', 'Password', '', 'password', true, extra='autocomplete="current-password"') }}
     <button>Sign in</button>
   </form>
-  <p class="muted">Members: ask a librarian to give you a password.</p>
+  <p class="muted">{% if settings.allow_signup %}New here? <a href="{{ url_for('join') }}">Ask for a member account</a>.{% else %}Members: ask a librarian to give you a password.{% endif %}</p>
 </div>
 {% endblock %}

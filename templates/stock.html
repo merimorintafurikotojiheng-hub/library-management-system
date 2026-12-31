@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Stock and orders{% endblock %}
+{% block main %}
+<div class="head"><h1>Stock and orders</h1><a class="button" href="{{ url_for('new_order') }}">Order a book</a></div>
+<section class="first"><h2>May need more copies</h2>
+{% if reorder %}<div class="scroll"><table><thead><tr><th>Book</th><th class="num">Copies</th><th class="num">Available</th><th class="num">Waiting</th><th class="num">Loans, 90 days</th><th class="num">On order</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
+{% for b in reorder %}<tr><td class="main-cell"><a href="{{ url_for('book', book_id=b.id) }}">{{ b.title }}</a><small>{{ b.author }}</small></td>
+  <td class="num">{{ b.copies }}</td><td class="num">{{ b.available }}</td><td class="num">{{ b.waiting }}</td><td class="num">{{ b.recent }}</td><td class="num">{{ b.on_order }}</td>
+  <td class="actions"><a class="button small" href="{{ url_for('new_order', book_id=b.id, quantity=[b.waiting, settings.min_copies - b.copies, 1]|max) }}">Order</a></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="empty">Stock looks fine. Books appear here when people are waiting, when there are too few copies, or when a popular book is always out.</p>{% endif %}</section>
+<section><h2>Orders</h2>
+{% if orders %}<div class="scroll"><table><thead><tr><th>Book</th><th>Supplier</th><th class="num">Copies</th><th class="num">Total cost</th><th>Ordered</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
+{% for o in orders %}<tr><td class="main-cell">{{ o.title }}<small>{{ o.author }}</small></td><td>{{ o.supplier }}</td><td class="num">{{ o.quantity }}</td><td class="num">{% if o.cost %}{{ (o.cost * o.quantity)|money }}{% endif %}</td>
+  <td class="date">{{ o.ordered|day }}</td><td class="date">{{ o.status|capitalize }}{% if o.closed %} {{ o.closed|day }}{% endif %}</td>
+  <td class="actions">{% if o.status == 'ordered' %}{{ ui.action(url_for('receive_order', order_id=o.id), 'Receive') }}{{ ui.action(url_for('cancel_order', order_id=o.id), 'Cancel', 'Cancel this order?') }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="empty">No orders yet. Record an order here, then press Receive when the books arrive to add them to the catalogue.</p>{% endif %}
+{{ ui.pager(page, more) }}</section>
+{% endblock %}

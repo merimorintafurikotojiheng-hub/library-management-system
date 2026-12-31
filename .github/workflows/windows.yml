@@ -32,8 +32,18 @@ jobs:
       - run: python packaging/build.py
       - name: Install it, open it, and remove it
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $name = "Library Management System"
+          # Start from version 1.0, the way someone who already has it would.
+          gh release download v1.0.0 --pattern "*.exe" --dir old
+          Start-Process (Get-Item old/*.exe).FullName "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          $env:LIBRARY_PORT = "8124"
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\$name\$name.exe" -PassThru
+          ./packaging/wait.ps1 http://127.0.0.1:8124/setup
+          Start-Sleep 5
+          taskkill /T /F /PID $p.Id
           $setup = (Get-Item dist/*Setup*.exe).FullName
           Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
           $dir = "$env:LOCALAPPDATA\Programs\$name"

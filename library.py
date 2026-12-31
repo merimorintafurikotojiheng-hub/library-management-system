@@ -1,8 +1,10 @@
 """Database and lending rules for the library. No web code lives here."""
+import hashlib
 import re
+import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -66,6 +68,66 @@ CREATE TABLE IF NOT EXISTS settings (
 INSERT OR IGNORE INTO settings (id) VALUES (1);
 """
 
+# Changes made after version 1.0. Each list runs once, so an older library file is
+# brought up to date and keeps its data.
+MIGRATIONS = [[
+    "ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN email_notices INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN favourites TEXT NOT NULL DEFAULT ''",  # one category a line
+    "UPDATE users SET admin = 1 WHERE role = 'librarian'",
+    "ALTER TABLE settings ADD COLUMN min_copies INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE settings ADD COLUMN remind_days INTEGER NOT NULL DEFAULT 2",
+    "ALTER TABLE settings ADD COLUMN allow_signup INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE settings ADD COLUMN share_network INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE settings ADD COLUMN smtp_host TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE settings ADD COLUMN smtp_port INTEGER NOT NULL DEFAULT 587",
+    "ALTER TABLE settings ADD COLUMN smtp_user TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE settings ADD COLUMN smtp_password TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE settings ADD COLUMN smtp_from TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE settings ADD COLUMN email_problem TEXT NOT NULL DEFAULT ''",
+    """CREATE TABLE orders (
+        id INTEGER PRIMARY KEY,
+        book_id INTEGER REFERENCES books(id),
+        title TEXT NOT NULL,
+        author TEXT NOT NULL,
+        isbn TEXT,
+        category TEXT NOT NULL DEFAULT '',
+        supplier TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        cost INTEGER NOT NULL DEFAULT 0,       -- in cents, for one copy
+        ordered TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ordered'
+            CHECK (status IN ('ordered', 'received', 'cancelled')),
+        closed TEXT
+    )""",
+    """CREATE TABLE notices (
+        id INTEGER PRIMARY KEY,
+        member_id INTEGER NOT NULL REFERENCES users(id),
+        key TEXT NOT NULL UNIQUE,              -- stops the same notice going out twice
+        created TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        seen INTEGER NOT NULL DEFAULT 0,
+        email TEXT NOT NULL DEFAULT 'none'
+            CHECK (email IN ('none', 'waiting', 'sending', 'sent', 'failed'))
+    )""",
+    """CREATE TABLE activity (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL
+    )""",
+    """CREATE TABLE api_keys (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+        people INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, last_used TEXT
+    )""",
+    "CREATE INDEX loans_by_book ON loans(book_id, issued)",
+    "CREATE INDEX open_loans_by_due ON loans(due) WHERE returned IS NULL",
+    "CREATE INDEX loans_by_issued ON loans(issued)",
+    "CREATE INDEX reservations_by_book ON reservations(book_id, status)",
+    "CREATE INDEX books_by_title ON books(title COLLATE NOCASE, id)",
+    "CREATE INDEX books_by_category ON books(category)",
+    "CREATE INDEX notices_by_member ON notices(member_id)",
+]]
+
 # Copies on the shelf: total, minus copies on loan, minus copies held for collection.
 AVAILABLE = """(b.copies
     - (SELECT COUNT(*) FROM loans WHERE book_id = b.id AND returned IS NULL)
@@ -85,6 +147,17 @@ def connect(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     return db
+
+
+def prepare(db):
+    """Create the tables, or bring an older library file up to date."""
+    db.executescript(SCHEMA)
+    with transaction(db):
+        done = db.execute("PRAGMA user_version").fetchone()[0]
+        for number, steps in enumerate(MIGRATIONS[done:], done + 1):
+            for step in steps:
+                db.execute(step)
+            db.execute(f"PRAGMA user_version = {number}")
 
 
 @contextmanager
@@ -308,6 +381,11 @@ def _hand_out_holds(db):
         if get_book(db, row["book_id"])["available"] > 0:
             db.execute("UPDATE reservations SET status = 'ready', expires = ? WHERE id = ?",
                        (expires.isoformat(), row["id"]))
+            held = db.execute("SELECT r.member_id, b.title FROM reservations r"
+                              " JOIN books b ON b.id = r.book_id WHERE r.id = ?",
+                              (row["id"],)).fetchone()
+            _notify(db, held["member_id"], f"hold:{row['id']}", "Your reserved book is ready",
+                    f"“{held['title']}” is held for you until {expires:%d %b %Y}.")
 
 
 # --- Catalogue and accounts ---
@@ -374,8 +452,173 @@ def set_active(db, user_id, active):
                 raise RuleError("This member still has books on loan. Take them back first.")
             db.execute("UPDATE reservations SET status = 'cancelled'"
                        " WHERE member_id = ? AND status IN ('waiting', 'ready')", (user_id,))
-        db.execute("UPDATE users SET active = ? WHERE id = ?", (int(active), user_id))
+        db.execute("UPDATE users SET active = ?, pending = 0 WHERE id = ?",
+                   (int(active), user_id))
         _hand_out_holds(db)
+
+
+def sign_up(db, values, password_hash):
+    """A person asks for a member account. It works once a librarian approves it."""
+    if db.execute("SELECT COUNT(*) FROM users WHERE pending = 1").fetchone()[0] >= 100:
+        raise RuleError("Too many requests are waiting. Please ask a librarian.")
+    try:
+        db.execute("INSERT INTO users (name, email, phone, address, role, password_hash,"
+                   " joined, active, pending) VALUES (?, ?, ?, ?, 'member', ?, ?, 0, 1)",
+                   (values["name"], values["email"], values["phone"], values["address"],
+                    password_hash, today().isoformat()))
+    except sqlite3.IntegrityError:
+        raise RuleError("This email already has an account. Ask a librarian for help.") from None
+
+
+def decline_sign_up(db, user_id):
+    if not db.execute("DELETE FROM users WHERE id = ? AND pending = 1", (user_id,)).rowcount:
+        raise RuleError("This request is already closed.")
+
+
+# --- Ordering books ---
+
+def place_order(db, values):
+    fields = ("book_id", "title", "author", "isbn", "category", "supplier", "quantity", "cost")
+    db.execute(f"INSERT INTO orders ({', '.join(fields)}, ordered)"
+               f" VALUES ({', '.join('?' * len(fields))}, ?)",
+               (*[values[f] for f in fields], today().isoformat()))
+
+
+def _close_order(db, order_id, status):
+    order = db.execute("SELECT * FROM orders WHERE id = ? AND status = 'ordered'",
+                       (order_id,)).fetchone()
+    if not order:
+        raise RuleError("This order is already closed.")
+    db.execute("UPDATE orders SET status = ?, closed = ? WHERE id = ?",
+               (status, today().isoformat(), order_id))
+    return order
+
+
+def cancel_order(db, order_id):
+    with transaction(db):
+        return _close_order(db, order_id, "cancelled")
+
+
+def receive_order(db, order_id):
+    """Put the ordered copies in the catalogue and return the book's id."""
+    with transaction(db):
+        order = _close_order(db, order_id, "received")
+        book = db.execute("SELECT id FROM books WHERE archived = 0 AND (id = ? OR isbn = ?)"
+                          " ORDER BY id = ? DESC",
+                          (order["book_id"], order["isbn"], order["book_id"])).fetchone()
+        if book:
+            book_id = book["id"]
+            db.execute("UPDATE books SET copies = copies + ? WHERE id = ?",
+                       (order["quantity"], book_id))
+        else:
+            book_id = db.execute(
+                "INSERT INTO books (title, author, isbn, category, copies) VALUES (?, ?, ?, ?, ?)",
+                (order["title"], order["author"], order["isbn"], order["category"],
+                 order["quantity"])).lastrowid
+        db.execute("UPDATE orders SET book_id = ? WHERE id = ?", (book_id, order_id))
+        _hand_out_holds(db)
+        return book_id
+
+
+def reorder_list(db):
+    """Books that need more copies: people waiting, too few copies, or popular and all out."""
+    since = (today() - timedelta(days=90)).isoformat()
+    return db.execute(f"""
+        SELECT * FROM (
+            SELECT b.id, b.title, b.author, b.copies, {AVAILABLE} AS available,
+                (SELECT COUNT(*) FROM reservations WHERE book_id = b.id
+                    AND status = 'waiting') AS waiting,
+                (SELECT COUNT(*) FROM loans WHERE book_id = b.id AND issued >= ?) AS recent,
+                (SELECT COALESCE(SUM(quantity), 0) FROM orders WHERE book_id = b.id
+                    AND status = 'ordered') AS on_order
+            FROM books b WHERE b.archived = 0)
+        WHERE waiting > 0 OR copies < ? OR (available < 1 AND recent >= 3)
+        ORDER BY waiting DESC, recent DESC, title LIMIT 100""",
+        (since, get_settings(db)["min_copies"])).fetchall()
+
+
+# --- Bringing in lists from other systems ---
+
+def import_books(db, books):
+    """Add checked books in one go. Books whose ISBN is already here are skipped."""
+    added = 0
+    with transaction(db):
+        for book in books:
+            added += db.execute(
+                f"INSERT OR IGNORE INTO books ({', '.join(BOOK_FIELDS)})"
+                f" VALUES ({', '.join('?' * len(BOOK_FIELDS))})",
+                [book[f] for f in BOOK_FIELDS]).rowcount
+    return added
+
+
+def import_members(db, members):
+    added = 0
+    with transaction(db):
+        for m in members:
+            added += db.execute(
+                "INSERT OR IGNORE INTO users (role, name, email, phone, address, joined)"
+                " VALUES ('member', ?, ?, ?, ?, ?)",
+                (m["name"], m["email"], m["phone"], m["address"], today().isoformat())).rowcount
+    return added
+
+
+# --- Keys for other programs ---
+
+def new_api_key(db, name, people):
+    """Only a hash is stored, so the key can be shown just once."""
+    key = "lib_" + secrets.token_urlsafe(32)
+    db.execute("INSERT INTO api_keys (name, hash, people, created) VALUES (?, ?, ?, ?)",
+               (name, _key_hash(key), int(people), today().isoformat()))
+    return key
+
+
+def check_api_key(db, key):
+    row = db.execute("SELECT * FROM api_keys WHERE hash = ?", (_key_hash(key),)).fetchone()
+    if row and row["last_used"] != today().isoformat():
+        db.execute("UPDATE api_keys SET last_used = ? WHERE id = ?",
+                   (today().isoformat(), row["id"]))
+    return row
+
+
+def _key_hash(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+# --- Activity log ---
+
+def log(db, who, what):
+    db.execute("INSERT INTO activity (at, who, what) VALUES (?, ?, ?)",
+               (datetime.now().isoformat(" ", "seconds"), who, what))
+
+
+# --- Notices ---
+
+def _notify(db, member_id, key, subject, body):
+    settings = get_settings(db)
+    member = get_member(db, member_id)
+    email = "waiting" if settings["smtp_host"] and member["email_notices"] else "none"
+    db.execute("INSERT OR IGNORE INTO notices (member_id, key, created, subject, body, email)"
+               " VALUES (?, ?, ?, ?, ?, ?)",
+               (member_id, key, today().isoformat(), subject, body, email))
+
+
+def make_notices(db):
+    """Remind before the due date, then on the first day late and every week after."""
+    settings, now = get_settings(db), today()
+    soon = (now + timedelta(days=settings["remind_days"])).isoformat()
+    with transaction(db):
+        for loan in db.execute("SELECT l.*, b.title FROM loans l JOIN books b ON b.id = l.book_id"
+                               " WHERE l.returned IS NULL AND l.due <= ?", (soon,)).fetchall():
+            due, late = f"{date.fromisoformat(loan['due']):%d %b %Y}", days_late(loan["due"])
+            if late:
+                fine = f"{settings['currency']}{current_fine(loan, settings) / 100:,.2f}"
+                _notify(db, loan["member_id"], f"late:{loan['id']}:{loan['due']}:{(late - 1) // 7}",
+                        "A book is overdue",
+                        f"“{loan['title']}” was due on {due}. Please bring it back."
+                        f" The fine was {fine} on {now:%d %b %Y}.")
+            elif settings["remind_days"]:
+                _notify(db, loan["member_id"], f"soon:{loan['id']}:{loan['due']}",
+                        "A book is due soon", f"“{loan['title']}” is due on {due}.")
 
 
 def add_sample_data(db):

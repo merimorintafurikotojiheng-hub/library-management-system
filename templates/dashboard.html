@@ -8,6 +8,10 @@
   <a href="{{ url_for('books') }}"><dt>Titles</dt><dd>{{ stats.titles }}</dd></a>
   <a href="{{ url_for('members') }}"><dt>Active members</dt><dd>{{ stats.members }}</dd></a>
 </dl>
+{% if pending or reorder %}<ul class="todo">
+  {% if pending %}<li><a href="{{ url_for('members') }}">{{ pending }} account request{{ '' if pending == 1 else 's' }}</a> to approve</li>{% endif %}
+  {% if reorder %}<li><a href="{{ url_for('stock') }}">{{ reorder }} book{{ '' if reorder == 1 else 's' }}</a> may need more copies</li>{% endif %}
+</ul>{% endif %}
 <section>
   <h2>Due next</h2>
   {% if due %}{{ ui.loan_table(due) }}{% else %}<p class="empty">Nothing is on loan. Issue a book to start.</p>{% endif %}
