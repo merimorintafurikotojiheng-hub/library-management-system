@@ -72,6 +72,8 @@ jobs:
           } }
           "Page background seen at $hits points"
           if ($hits -lt 500) { throw "The window is open but the page is not showing" }
+          python packaging/check.py http://127.0.0.1:8123
+          if ($LASTEXITCODE -ne 0) { throw "The reader check failed" }
           if ($p.MainWindowTitle -ne $name) { throw "The window did not open" }
           if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000)) { throw "It did not close" }
           if (-not (Test-Path "$env:LOCALAPPDATA\$name\data\library.db")) { throw "No data file" }

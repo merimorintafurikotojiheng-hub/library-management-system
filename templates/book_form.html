@@ -6,13 +6,14 @@
   {{ ui.input('title', 'Title', values.title, required=true) }}
   {{ ui.input('author', 'Author', values.author, required=true) }}
   <div class="pair">
-    {{ ui.input('copies', 'Copies', values.copies, 'number', true, extra='min="1"') }}
+    {{ ui.input('copies', 'Copies', values.copies, 'number', true, hint='0 if the library has only a digital copy.', extra='min="0"') }}
     {{ ui.input('isbn', 'ISBN', values.isbn) }}
     {{ ui.input('category', 'Category', values.category, extra='list="categories"') }}
     {{ ui.input('shelf', 'Shelf', values.shelf) }}
     {{ ui.input('publisher', 'Publisher', values.publisher) }}
     {{ ui.input('year', 'Year', values.year, 'number') }}
   </div>
+  {{ ui.input('description', 'Description', values.description) }}
   <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
   <button>Save book</button>
 </form>

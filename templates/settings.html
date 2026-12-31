@@ -19,6 +19,14 @@
   <p class="muted">{% if network_url %}Others can open it at <strong>{{ network_url }}</strong> while this program is open.{% elif desktop %}Sharing starts the next time you open the program. Windows may ask you to allow it.{% else %}This works in the Windows program.{% endif %} The connection isn't encrypted, so share only on a network you trust.</p>
   <button>Save settings</button>
 </form>
+<section><h2>Online payments for plans</h2>
+<form method="post" action="{{ url_for('payment_settings') }}" class="card form">{{ ui.csrf_field() }}
+  <fieldset><legend>How members pay</legend>
+  {% for key, label in [('off', 'At the desk only'), ('test', 'Practice payments: no money is taken, and the plans stop working when you change this'), ('stripe', 'Card payments through Stripe')] %}<label class="check"><input type="radio" name="payments" value="{{ key }}" {% if settings.payments == key %}checked{% endif %}> {{ label }}</label>{% endfor %}</fieldset>
+  {{ ui.input('stripe_key', 'Stripe secret key', '', 'password', hint=('Saved, ' ~ ('test' if '_test_' in settings.stripe_key else 'LIVE') ~ ' key. Leave blank to keep it.') if settings.stripe_key else 'From the Stripe dashboard, under Developers. A key that starts with sk_test_ takes no real money.', extra='autocomplete="off"') }}
+  {{ ui.input('stripe_webhook', 'Stripe webhook secret', '', 'password', hint='Saved. Leave blank to keep it.' if settings.stripe_webhook else 'Only if the library is on the internet. Without it, the app asks Stripe itself.', extra='autocomplete="off"') }}
+  <button>Save payment settings</button>
+</form></section>
 <section><h2>Email notices</h2>
 <form method="post" action="{{ url_for('email_settings') }}" class="card form">{{ ui.csrf_field() }}
   <p>Members always see notices in the app. Fill this in to email them too. Your email provider's help pages list these details. Leave the mail server empty to turn email off.</p>
@@ -43,9 +51,13 @@
 {% for k in keys %}<tr><td>{{ k.name }}</td><td>{{ 'Books, members and loans' if k.people else 'Books' }}</td><td class="date">{{ k.last_used|day or 'Never' }}</td>
 <td class="actions">{{ ui.action(url_for('remove_key', key_id=k.id), 'Remove', 'Remove this key? Programs that use it will stop working.') }}</td></tr>{% endfor %}
 </tbody></table></div>{% endif %}</section>
+<section><h2>Samples for testing</h2>
+<form method="post" action="{{ url_for('add_samples') }}" class="card form" data-confirm="Add three sample members and three digital books?">{{ ui.csrf_field() }}
+  <p>Add three digital books and three sample members: one with an active plan, one expired and one without. This also turns on practice payments if online payment is off.</p>
+  <button>Add samples</button></form></section>
 <section><h2>Backup</h2>
 <form method="post" action="{{ url_for('backup') }}" class="card form">{{ ui.csrf_field() }}
-  <p>Download a complete copy of the library. It contains personal details, so keep it somewhere safe.</p>
+  <p>Download a complete copy of the library, with its digital books. It contains personal details, so keep it somewhere safe.</p>
   <button>Download a backup</button></form></section>
 <section><h2>Librarians</h2>
 <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>

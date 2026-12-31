@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ book.title }}{% endblock %}
+{% block main %}
+<div class="detail">{{ ui.cover(book, link=false, note=false) }}
+  <div><h1>{{ 'Renew to keep reading' if plan.state == 'expired' else 'Choose a plan to read this book' }}</h1>
+  <p class="about">{% if plan.state == 'expired' %}Your membership ended on {{ plan.ends|day }}.{% if progress %} Your place in “{{ book.title }}”, at {{ progress.percent|round|int }}%, is saved.{% endif %}{% else %}“{{ book.title }}” is one of the library's digital books. Any plan lets you read all of them, as much as you like.{% endif %}</p>
+  <p><a href="{{ url_for('book', book_id=book.id) }}">Back to the book</a></p></div></div>
+<section>{{ ui.plan_cards(plan) }}</section>
+{% endblock %}

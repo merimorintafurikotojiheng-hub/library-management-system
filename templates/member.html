@@ -11,20 +11,23 @@
     {% else %}{{ ui.action(url_for('member_active', member_id=person.id), 'Reactivate', '', 'quiet', 'active', '1') }}{% endif %}
   </div>{% endif %}
 </div>
-{% if notices and not staff %}<div class="notices">
-  <ul>{% for n in notices %}<li><strong>{{ n.subject }}</strong> {{ n.body }}</li>{% endfor %}</ul>
-  {{ ui.action(url_for('notices_seen'), 'Mark as read') }}
-</div>{% endif %}
 <dl class="facts">
   <div><dt>Member code</dt><dd>{{ person.id|mcode }}</dd></div>
   <div><dt>Unpaid fines</dt><dd class="{{ 'late-text' if owed }}">{{ owed|money }}</dd></div>
   {% if staff %}{% for label, text in [('Status', 'Active' if person.active else 'Waiting for approval' if person.pending else 'Inactive'), ('Email', person.email), ('Phone', person.phone), ('Address', person.address), ('Joined', person.joined|day)] if text %}
   <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}{% endif %}
 </dl>
+{% if staff %}<section><h2>Reading membership</h2>
+  <div class="card status"><p>{{ ui.plan_state(plan) }}{% if plan.state != 'none' %} {{ plan.plan.name }}, {{ 'until' if plan.state == 'active' else 'ended' }} {{ plan.ends|day }}{% endif %}</p>
+  {% if person.active %}<form method="post" action="{{ url_for('activate_membership', member_id=person.id) }}" class="search">{{ ui.csrf_field() }}
+    <select name="plan" aria-label="Plan">{% for key, p in PLANS.items() %}<option value="{{ key }}">{{ p.name }}, {{ p.price|usd }}</option>{% endfor %}</select>
+    <select name="method" aria-label="How they paid">{% for key, label in desk_methods.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+    <button>{{ 'Activate' if plan.state == 'none' else 'Renew' }}</button></form>
+  <p class="muted">Use this after the member has paid.{% if plan.state == 'active' %} The new time starts when the current plan ends.{% endif %}</p>{% endif %}</div>
+  {% if payments %}<div class="after">{{ ui.payment_table(payments, true) }}</div>{% endif %}</section>{% endif %}
 <section><h2>On loan</h2>
   {% if loans %}{{ ui.loan_table(loans, show_member=false) }}{% else %}<p class="empty">No books on loan.</p>{% endif %}</section>
 {% if reservations %}<section><h2>Reservations</h2>{{ ui.reservation_table(reservations, show_member=staff) }}</section>{% endif %}
-{% if suggestions %}<section><h2>You might like</h2><ul class="picks">{% for b in suggestions %}<li><a href="{{ url_for('book', book_id=b.id) }}">{{ b.title }}</a><small>{{ b.author }}</small></li>{% endfor %}</ul></section>{% endif %}
 {% if history %}<section><h2>Returned</h2>{{ ui.loan_table(history, show_member=false) }}</section>{% endif %}
 {% if staff and notices %}<section><h2>Notices sent</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Notice</th><th>Email</th></tr></thead><tbody>
 {% for n in notices %}<tr><td class="date">{{ n.created|day }}</td><td>{{ n.body }}</td><td>{{ {'none': 'Shown in the app only', 'waiting': 'Waiting', 'sending': 'Sending', 'sent': 'Sent', 'failed': 'Failed'}[n.email] }}</td></tr>{% endfor %}

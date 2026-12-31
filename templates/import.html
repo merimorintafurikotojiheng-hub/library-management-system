@@ -5,7 +5,7 @@
 {% if problems %}<div class="notice error" role="alert"><p>Nothing was added. Fix these lines and choose the file again:</p><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
 <form method="post" enctype="multipart/form-data" class="card form">{{ ui.csrf_field() }}
   <p>Save your spreadsheet as CSV, with these column names in the first line. Order doesn't matter.</p>
-  <dl class="columns-help"><dt>Books</dt><dd><strong>title, author</strong>, isbn, category, publisher, year, shelf, copies</dd>
+  <dl class="columns-help"><dt>Books</dt><dd><strong>title, author</strong>, isbn, category, publisher, year, shelf, copies, description</dd>
   <dt>Members</dt><dd><strong>name, email</strong>, phone, address</dd></dl>
   <p class="muted">The bold columns are needed. Books with an ISBN that is already here, and members with an email that is already here, are skipped.</p>
   <fieldset class="row"><legend>What is in the file?</legend>

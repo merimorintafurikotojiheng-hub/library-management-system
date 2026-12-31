@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Membership{% endblock %}
+{% block main %}
+<h1>Membership</h1>
+<div class="card status">
+  <p>{{ ui.plan_state(plan) }}</p>
+  {% if plan.state == 'none' %}<p>You don't have a plan yet. Choose one to read every digital book in the library.</p>
+  {% else %}<dl class="facts"><div><dt>Plan</dt><dd>{{ plan.plan.name }}</dd></div><div><dt>Started</dt><dd>{{ plan.starts|day }}</dd></div>
+    <div><dt>{{ 'Ends' if plan.state == 'active' else 'Ended' }}</dt><dd>{{ plan.ends|day }}</dd></div>
+    {% if plan.state == 'active' %}<div><dt>Time left</dt><dd>{{ plan.days }} day{{ '' if plan.days == 1 else 's' }}</dd></div>{% endif %}</dl>
+    {% if plan.state == 'expired' %}<p>Your shelves, bookmarks and place in each book are saved for when you renew.</p>{% endif %}{% endif %}
+</div>
+<section><h2>{{ {'active': 'Renew or move to a longer plan', 'expired': 'Renew your membership', 'none': 'Choose a plan'}[plan.state] }}</h2>
+{% if plan.state == 'active' %}<p>New time is added after {{ plan.ends|day }}, so you don't lose any days.</p>{% endif %}
+{{ ui.plan_cards(plan) }}</section>
+<section><h2>Billing history</h2>{% if payments %}{{ ui.payment_table(payments) }}{% else %}<p class="empty">No payments yet.</p>{% endif %}</section>
+{% endblock %}

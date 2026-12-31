@@ -46,6 +46,7 @@ def main():
         "--name", NAME, "--icon", ROOT / "packaging" / "icon.ico", "--version-file", info,
         "--add-data", f"{ROOT / 'templates'}{os.pathsep}templates",
         "--add-data", f"{ROOT / 'static'}{os.pathsep}static",
+        "--add-data", f"{ROOT / 'samples'}{os.pathsep}samples",
         "--distpath", ROOT / "dist", "--workpath", BUILD, "--specpath", BUILD,
         ROOT / "desktop.py"], check=True, cwd=ROOT)
     subprocess.run([

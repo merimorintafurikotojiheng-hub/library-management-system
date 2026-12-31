@@ -82,3 +82,43 @@
 </nav>
 {% endif %}
 {% endmacro %}
+
+{% macro cover(b, link=true, note=true) %}
+<div class="book">
+  {% if link %}<a href="{{ url_for('book', book_id=b.id) }}">{% endif %}
+  <span class="cover c{{ b.id % 5 }}"><span class="cover-title">{{ b.title }}</span><span class="cover-author">{{ b.author }}</span></span>
+  {% if link %}</a>{% endif %}
+  {% if note %}<small>{% if b.percent %}{{ b.percent|round|int }}% read{% elif b.digital %}Read online{% elif b.available > 0 %}On the shelf{% else %}All copies out{% endif %}</small>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro covers(books) %}<div class="covers">{% for b in books %}{{ cover(b) }}{% endfor %}</div>{% endmacro %}
+
+{% macro plan_cards(status) %}
+<div class="plans">
+  {% for key, p in PLANS.items() %}
+  <div class="plan">
+    <h3>{{ p.name }}</h3>
+    <p class="price"><strong>{{ p.price|usd }}</strong> for {{ p.length }}</p>
+    <p class="muted">{% set saved = p.months * PLANS.month.price - p.price %}{% if saved %}{{ saved|usd }} less than paying monthly{% else %}The shortest plan{% endif %}</p>
+    {% if settings.payments != 'off' %}
+    <form method="post" action="{{ url_for('checkout') }}">{{ csrf_field() }}<input type="hidden" name="plan" value="{{ key }}">
+      <button>{% if status.state == 'active' %}Add {{ p.length }}{% elif status.state == 'expired' %}Renew for {{ p.length }}{% else %}Choose {{ p.length }}{% endif %}</button></form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+<p class="muted">Every plan opens all digital books. You pay once, and nothing renews by itself.
+{% if settings.payments == 'off' %}To start, pay at the library desk and a librarian will turn it on.{% elif settings.payments == 'test' %}Test mode is on, so no money is taken.{% endif %}</p>
+{% endmacro %}
+
+{% macro payment_table(payments, staff=false) %}
+<div class="scroll"><table><thead><tr><th>Paid</th><th>Plan</th><th>Period</th><th>How</th><th class="num">Amount</th>{% if staff %}<th><span class="sr">Actions</span></th>{% endif %}</tr></thead><tbody>
+{% for p in payments %}<tr><td class="date">{{ p.paid|day }}</td><td>{{ PLANS[p.plan].name }}</td><td class="date">{{ p.starts|day }} to {{ p.ends|day }}</td>
+  <td>{{ METHODS[p.method] }}{% if staff and p.recorded_by %}<small>{{ p.recorded_by }}</small>{% endif %}</td>
+  <td class="num">{{ p.amount|usd }}{% if p.status == 'void' %}<small>Cancelled</small>{% endif %}</td>
+  {% if staff %}<td class="actions">{% if p.status == 'paid' %}{{ action(url_for('void_membership', membership_id=p.id), 'Cancel', 'Cancel this payment and take back its reading time? This does not refund any money.') }}{% endif %}</td>{% endif %}</tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}
+
+{% macro plan_state(status) %}{% if status.state == 'active' %}<span class="tag on">Active</span>{% elif status.state == 'expired' %}<span class="tag off">Expired</span>{% else %}<span class="tag">No plan</span>{% endif %}{% endmacro %}

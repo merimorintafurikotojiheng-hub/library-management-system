@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Browse{% endblock %}
+{% block main %}
+{% set args = request.args %}
+<h1>Browse</h1>
+<form class="search" role="search">
+  <input type="search" name="q" value="{{ args.q }}" placeholder="Title, author, category or ISBN" aria-label="Search books">
+  <input name="author" value="{{ args.author }}" placeholder="Author" aria-label="Author">
+  <select name="category" aria-label="Genre"><option value="">All genres</option>
+    {% for c in categories %}<option {% if c == args.category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+  <select name="show" aria-label="Availability"><option value="">Any availability</option>
+    {% for key, label in [('digital', 'Read online'), ('shelf', 'Printed copy on the shelf')] %}<option value="{{ key }}" {% if args.show == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <select name="sort" aria-label="Sort by">{% for key, (label, _) in sorts.items() %}<option value="{{ key }}" {% if key == sort %}selected{% endif %}>Sort: {{ label }}</option>{% endfor %}</select>
+  <button>Search</button>
+</form>
+{% if books %}{{ ui.covers(books) }}{% else %}<p class="empty">No books match. Try fewer words or another genre.</p>{% endif %}
+{{ ui.pager(page, more) }}
+{% endblock %}

@@ -7,6 +7,8 @@ import time
 from email.message import EmailMessage
 
 import library as lib
+import membership
+import payments
 
 
 def open_mail(settings):
@@ -79,6 +81,8 @@ def run_once(path):
     try:
         lib.refresh_holds(db)
         lib.make_notices(db)
+        payments.check_waiting(db)
+        membership.make_notices(db)
         send_waiting(db)
     finally:
         db.close()

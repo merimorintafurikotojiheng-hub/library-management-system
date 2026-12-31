@@ -16,9 +16,9 @@
 <div class="scroll"><table>
   <thead><tr><th>Title</th><th>Code</th><th>Category</th><th>Shelf</th><th class="num">Available</th></tr></thead>
   <tbody>{% for b in books %}
-  <tr><td class="main-cell"><a href="{{ url_for('book', book_id=b.id) }}">{{ b.title }}</a><small>{{ b.author }}</small></td>
+  <tr><td class="main-cell"><a href="{{ url_for('book', book_id=b.id) }}">{{ b.title }}</a><small>{{ b.author }}{% if b.digital %} · {{ KINDS[b.digital_kind] }}{% endif %}</small></td>
     <td class="date">{{ b.id|bcode }}</td><td>{{ b.category }}</td><td class="date">{{ b.shelf }}</td>
-    <td class="num">{% if b.available > 0 %}{{ b.available }} of {{ b.copies }}{% else %}<span class="muted">None of {{ b.copies }}</span>{% endif %}</td></tr>
+    <td class="num">{% if b.available > 0 %}{{ b.available }} of {{ b.copies }}{% elif not b.copies %}<span class="muted">Digital only</span>{% else %}<span class="muted">None of {{ b.copies }}</span>{% endif %}</td></tr>
   {% endfor %}</tbody>
 </table></div>
 {% else %}<p class="empty">No books match.</p>{% endif %}

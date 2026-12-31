@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ book.title }} · {{ settings.library_name }}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{{ url_for('static', filename='reader.css') }}">
+  <script src="{{ url_for('static', filename='reader.js') }}" defer></script>
+</head>
+<body data-theme="{{ me.reader_theme }}" data-size="{{ me.reader_size }}" data-kind="{{ book.digital_kind }}" data-csrf="{{ csrf() }}"
+  data-base="{{ url_for('read', book_id=book.id) }}" data-static="{{ url_for('static', filename='pdfjs/') }}" data-place="{{ progress.place if progress else '' }}">
+<header>
+  <a class="back" href="{{ url_for('book', book_id=book.id) }}" aria-label="Close the book">‹ <span>Close</span></a>
+  <h1>{{ book.title }}</h1>
+  <button id="mark" aria-pressed="false">Bookmark</button>
+  <button id="open-contents" aria-expanded="false" aria-controls="contents">Contents</button>
+  <button id="open-look" aria-expanded="false" aria-controls="look" aria-label="Text size and colours">Aa</button>
+</header>
+<aside id="contents" hidden aria-label="Contents and bookmarks">
+  <h2>Contents</h2><ol id="toc"></ol>
+  <h2>Bookmarks</h2><ul id="marks"></ul>
+</aside>
+<aside id="look" hidden aria-label="Text size and colours">
+  <div class="sizes"><button id="smaller" aria-label="Smaller">A−</button><span id="size"></span><button id="bigger" aria-label="Bigger">A+</button></div>
+  <div class="themes" role="group" aria-label="Colours">{% for t in ['light', 'sepia', 'dark'] %}<button data-set="{{ t }}" aria-pressed="false">{{ t|capitalize }}</button>{% endfor %}</div>
+</aside>
+<main id="stage" tabindex="-1"><div id="page"></div><p id="message" role="status">Opening the book…</p></main>
+<footer>
+  <button id="prev">Previous</button>
+  <div class="where"><progress id="bar" max="100" value="0" aria-label="Read so far"></progress><span id="where"></span></div>
+  <button id="next">Next</button>
+</footer>
+</body>
+</html>

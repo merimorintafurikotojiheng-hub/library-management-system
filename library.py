@@ -126,6 +126,56 @@ MIGRATIONS = [[
     "CREATE INDEX books_by_title ON books(title COLLATE NOCASE, id)",
     "CREATE INDEX books_by_category ON books(category)",
     "CREATE INDEX notices_by_member ON notices(member_id)",
+], [
+    "ALTER TABLE books ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE books ADD COLUMN digital TEXT NOT NULL DEFAULT ''",  # file name in data/books
+    "ALTER TABLE books ADD COLUMN digital_kind TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN reader_size INTEGER NOT NULL DEFAULT 19",
+    "ALTER TABLE users ADD COLUMN reader_theme TEXT NOT NULL DEFAULT 'light'",
+    "ALTER TABLE settings ADD COLUMN payments TEXT NOT NULL DEFAULT 'off'",  # off, test, stripe
+    "ALTER TABLE settings ADD COLUMN stripe_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE settings ADD COLUMN stripe_webhook TEXT NOT NULL DEFAULT ''",
+    """CREATE TABLE memberships (
+        id INTEGER PRIMARY KEY,
+        member_id INTEGER NOT NULL REFERENCES users(id),
+        plan TEXT NOT NULL,
+        amount INTEGER NOT NULL,               -- in US cents
+        method TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled', 'void')),
+        created TEXT NOT NULL,
+        paid TEXT,
+        starts TEXT,
+        ends TEXT,                             -- the first day without access
+        ref TEXT NOT NULL UNIQUE,
+        provider_id TEXT UNIQUE,               -- the payment's id at Stripe
+        recorded_by TEXT NOT NULL DEFAULT ''
+    )""",
+    """CREATE TABLE shelves (
+        member_id INTEGER NOT NULL REFERENCES users(id),
+        book_id INTEGER NOT NULL REFERENCES books(id),
+        shelf TEXT NOT NULL CHECK (shelf IN ('reading', 'saved', 'finished')),
+        updated TEXT NOT NULL,
+        PRIMARY KEY (member_id, book_id)
+    )""",
+    """CREATE TABLE progress (
+        member_id INTEGER NOT NULL REFERENCES users(id),
+        book_id INTEGER NOT NULL REFERENCES books(id),
+        place TEXT NOT NULL,                   -- chapter:part of chapter, or a PDF page
+        percent REAL NOT NULL,
+        updated TEXT NOT NULL,
+        PRIMARY KEY (member_id, book_id)
+    )""",
+    """CREATE TABLE bookmarks (
+        id INTEGER PRIMARY KEY,
+        member_id INTEGER NOT NULL REFERENCES users(id),
+        book_id INTEGER NOT NULL REFERENCES books(id),
+        place TEXT NOT NULL,
+        percent REAL NOT NULL,
+        label TEXT NOT NULL,
+        UNIQUE (member_id, book_id, place)
+    )""",
+    "CREATE INDEX memberships_by_member ON memberships(member_id, status)",
+    "CREATE INDEX memberships_by_paid ON memberships(paid)",
 ]]
 
 # Copies on the shelf: total, minus copies on loan, minus copies held for collection.
@@ -140,6 +190,10 @@ class RuleError(Exception):
 
 def today():
     return date.today()
+
+
+def now():
+    return datetime.now().isoformat(" ", "seconds")
 
 
 def connect(path):
@@ -347,6 +401,8 @@ def reserve(db, book_id, member_id):
         if db.execute("SELECT 1 FROM reservations WHERE book_id = ? AND member_id = ?"
                       " AND status IN ('waiting', 'ready')", (book_id, member_id)).fetchone():
             raise RuleError("This member has already reserved this book.")
+        if book["copies"] < 1:
+            raise RuleError("The library has no printed copies of this book.")
         if book["available"] > 0:
             raise RuleError("A copy is on the shelf, so there is no need to reserve it.")
         db.execute("INSERT INTO reservations (book_id, member_id, created) VALUES (?, ?, ?)",
@@ -384,13 +440,14 @@ def _hand_out_holds(db):
             held = db.execute("SELECT r.member_id, b.title FROM reservations r"
                               " JOIN books b ON b.id = r.book_id WHERE r.id = ?",
                               (row["id"],)).fetchone()
-            _notify(db, held["member_id"], f"hold:{row['id']}", "Your reserved book is ready",
+            notify(db, held["member_id"], f"hold:{row['id']}", "Your reserved book is ready",
                     f"“{held['title']}” is held for you until {expires:%d %b %Y}.")
 
 
 # --- Catalogue and accounts ---
 
-BOOK_FIELDS = ("title", "author", "isbn", "category", "publisher", "year", "shelf", "copies")
+BOOK_FIELDS = ("title", "author", "isbn", "category", "publisher", "year", "shelf", "copies",
+               "description")
 
 
 def save_book(db, values, book_id=None):
@@ -531,7 +588,7 @@ def reorder_list(db):
                 (SELECT COUNT(*) FROM loans WHERE book_id = b.id AND issued >= ?) AS recent,
                 (SELECT COALESCE(SUM(quantity), 0) FROM orders WHERE book_id = b.id
                     AND status = 'ordered') AS on_order
-            FROM books b WHERE b.archived = 0)
+            FROM books b WHERE b.archived = 0 AND NOT (b.copies = 0 AND b.digital <> ''))
         WHERE waiting > 0 OR copies < ? OR (available < 1 AND recent >= 3)
         ORDER BY waiting DESC, recent DESC, title LIMIT 100""",
         (since, get_settings(db)["min_copies"])).fetchall()
@@ -588,12 +645,12 @@ def _key_hash(key):
 
 def log(db, who, what):
     db.execute("INSERT INTO activity (at, who, what) VALUES (?, ?, ?)",
-               (datetime.now().isoformat(" ", "seconds"), who, what))
+               (now(), who, what))
 
 
 # --- Notices ---
 
-def _notify(db, member_id, key, subject, body):
+def notify(db, member_id, key, subject, body):
     settings = get_settings(db)
     member = get_member(db, member_id)
     email = "waiting" if settings["smtp_host"] and member["email_notices"] else "none"
@@ -604,20 +661,20 @@ def _notify(db, member_id, key, subject, body):
 
 def make_notices(db):
     """Remind before the due date, then on the first day late and every week after."""
-    settings, now = get_settings(db), today()
-    soon = (now + timedelta(days=settings["remind_days"])).isoformat()
+    settings, day = get_settings(db), today()
+    soon = (day + timedelta(days=settings["remind_days"])).isoformat()
     with transaction(db):
         for loan in db.execute("SELECT l.*, b.title FROM loans l JOIN books b ON b.id = l.book_id"
                                " WHERE l.returned IS NULL AND l.due <= ?", (soon,)).fetchall():
             due, late = f"{date.fromisoformat(loan['due']):%d %b %Y}", days_late(loan["due"])
             if late:
                 fine = f"{settings['currency']}{current_fine(loan, settings) / 100:,.2f}"
-                _notify(db, loan["member_id"], f"late:{loan['id']}:{loan['due']}:{(late - 1) // 7}",
+                notify(db, loan["member_id"], f"late:{loan['id']}:{loan['due']}:{(late - 1) // 7}",
                         "A book is overdue",
                         f"“{loan['title']}” was due on {due}. Please bring it back."
-                        f" The fine was {fine} on {now:%d %b %Y}.")
+                        f" The fine was {fine} on {day:%d %b %Y}.")
             elif settings["remind_days"]:
-                _notify(db, loan["member_id"], f"soon:{loan['id']}:{loan['due']}",
+                notify(db, loan["member_id"], f"soon:{loan['id']}:{loan['due']}",
                         "A book is due soon", f"“{loan['title']}” is due on {due}.")
 
 

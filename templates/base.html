@@ -16,7 +16,7 @@
   {% if me.role == 'librarian' %}
     {% set nav = [('home', 'Dashboard'), ('desk', 'Issue a book'), ('loans', 'Loans and returns'), ('reservations', 'Reservations'), ('books', 'Books'), ('members', 'Members'), ('stock', 'Stock and orders'), ('reports', 'Reports')] + ([('settings', 'Settings'), ('activity', 'Activity log')] if me.admin else []) %}
   {% else %}
-    {% set nav = [('home', 'My loans'), ('books', 'Books'), ('profile', 'My details')] %}
+    {% set nav = [('home', 'My library'), ('books', 'Browse'), ('shelves', 'My shelves'), ('my_loans', 'My loans'), ('plans', 'Membership'), ('profile', 'My details')] %}
   {% endif %}
   <nav aria-label="Main">
     {% for endpoint, label in nav %}

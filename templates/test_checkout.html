@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Test checkout{% endblock %}
+{% block main %}
+<h1>Test checkout</h1>
+<div class="card form"><p><strong>This is a practice page. No money is taken.</strong></p>
+  <p>{{ PLANS[row.plan].name }}, {{ PLANS[row.plan].length }}: {{ row.amount|usd }}</p>
+  <div class="actions">{{ ui.action(url_for('test_checkout', ref=row.ref), 'Pay ' ~ row.amount|usd ~ ' (test)', '', 'primary', 'result', 'paid') }}
+  {{ ui.action(url_for('test_checkout', ref=row.ref), 'Decline the payment', '', 'quiet', 'result', 'declined') }}
+  <a class="button quiet" href="{{ url_for('plans') }}">Go back</a></div></div>
+{% endblock %}

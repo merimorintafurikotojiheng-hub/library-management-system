@@ -11,12 +11,14 @@
   </div>{% endif %}
 </div>
 <dl class="facts">
+  {% if book.digital %}<div><dt>Digital copy</dt><dd>{{ KINDS[book.digital_kind] }}</dd></div>{% endif %}
   <div><dt>Available</dt><dd>{{ book.available }} of {{ book.copies }}</dd></div>
   <div><dt>Waiting</dt><dd>{{ waiting }}</dd></div>
   {% for label, text in [('Code', book.id|bcode), ('ISBN', book.isbn), ('Category', book.category), ('Publisher', book.publisher), ('Year', book.year), ('Shelf', book.shelf)] if text %}
   <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}
 </dl>
-{% if book.available < 1 %}
+{% if book.description %}<p class="about">{{ book.description }}</p>{% endif %}
+{% if book.available < 1 and book.copies %}
 <section><h2>Reserve this book</h2>
   <form method="post" action="{{ url_for('reserve', book_id=book.id) }}" class="card form">{{ ui.csrf_field() }}
     <p>Every copy is out or on hold. A reservation holds the next one that comes back for {{ settings.hold_days }} days.</p>
@@ -24,6 +26,12 @@
     <button>Reserve</button>
   </form></section>
 {% endif %}
-{% if staff %}<section><h2>Recent loans</h2>
+{% if staff %}<section><h2>Digital copy</h2>
+<form method="post" action="{{ url_for('upload_digital', book_id=book.id) }}" enctype="multipart/form-data" class="card form">{{ ui.csrf_field() }}
+  {% if book.digital %}<p>Members with a plan can read the {{ KINDS[book.digital_kind] }} file. <a href="{{ url_for('read', book_id=book.id) }}">Open it in the reader</a></p>{% endif %}
+  <label class="field"><span>{{ 'Replace the file' if book.digital else 'Add a file' }}</span><input type="file" name="file" accept=".epub,.pdf,.txt" required><small>EPUB, PDF or plain text, up to 100 MB. Add only books you have the right to share.{% if book.digital %} Replacing the file clears readers' places and bookmarks in it.{% endif %}</small></label>
+  <button>Upload</button></form>
+{% if book.digital %}<p>{{ ui.action(url_for('remove_digital', book_id=book.id), 'Remove the digital copy', 'Remove the file? Readers lose their places and bookmarks in it.', 'quiet') }}</p>{% endif %}</section>
+<section><h2>Recent loans</h2>
   {% if loans %}{{ ui.loan_table(loans, show_book=false) }}{% else %}<p class="empty">Not borrowed yet.</p>{% endif %}</section>{% endif %}
 {% endblock %}

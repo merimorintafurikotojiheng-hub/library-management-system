@@ -1,31 +1,44 @@
 """Library Management System: the web app. Run with: python app.py"""
 import csv
-import hashlib
-import hmac
 import io
+import mimetypes
 import os
 import re
 import secrets
 import smtplib
 import tempfile
-import threading
-import time
+import zipfile
 from datetime import date, timedelta
-from functools import wraps
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import (Flask, Response, abort, current_app, flash, g, jsonify, redirect,
-                   render_template, request, session, url_for)
+                   render_template, request, send_file, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import digital
 import jobs
 import library as lib
+import member_pages
+import membership
 from library import RuleError
+from web import (LOANS, RESERVATIONS, ROUTES, Throttle, before_request, book_file, book_or_404,
+                 categories, check_email, close_db, csrf_token, done, field, get_db, go_back,
+                 has_librarian, like, may_read, money_field, new_password, number, on_http_error,
+                 on_rule_error, paginate, person_fields, route, rows, sign_in,
+                 value)
 
-PAGE_SIZE = 25
-MIN_PASSWORD = 8
-ROUTES = []
+SAMPLES = Path(__file__).parent / "samples"
+SAMPLE_PASSWORD = "sample-reader"
+# Some Windows computers have the wrong types registered, which stops scripts from loading.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("text/css", ".css")
+
+# Pages may only load what this program serves. Paying online leads to Stripe's own page.
+POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline';"
+          " font-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none';"
+          " base-uri 'none'; frame-ancestors 'none';"
+          " form-action 'self' https://checkout.stripe.com")
 
 
 def create_app(data_dir=None):
@@ -37,6 +50,7 @@ def create_app(data_dir=None):
 
     app = Flask(__name__)
     app.config.update(SECRET_KEY=key_file.read_text(), DATABASE=str(data / "library.db"),
+                      BOOK_FILES=str(data / "books"),
                       SESSION_COOKIE_SAMESITE="Lax", MAX_CONTENT_LENGTH=10 * 1024 * 1024)
     db = lib.connect(app.config["DATABASE"])
     lib.prepare(db)
@@ -44,6 +58,7 @@ def create_app(data_dir=None):
 
     app.extensions["throttle"] = Throttle()
     app.before_request(before_request)
+    app.after_request(add_headers)
     app.teardown_appcontext(close_db)
     app.register_error_handler(RuleError, on_rule_error)
     for code in (400, 403, 404, 413):
@@ -51,9 +66,11 @@ def create_app(data_dir=None):
     app.context_processor(lambda: {
         "me": g.get("user"), "settings": g.get("settings"), "csrf": csrf_token,
         "today": lib.today().isoformat(), "days_late": lib.days_late,
-        "fine_of": lambda loan: lib.current_fine(loan, g.settings)})
+        "PLANS": membership.PLANS, "SHELVES": membership.SHELVES, "METHODS": membership.METHODS,
+        "KINDS": digital.KINDS, "fine_of": lambda loan: lib.current_fine(loan, g.settings)})
     app.jinja_env.filters.update(
         money=lambda cents: f"{g.settings['currency']}{cents / 100:,.2f}",
+        usd=lambda cents: f"${cents / 100:,.2f}".removesuffix(".00"),
         day=lambda text: f"{date.fromisoformat(text):%d %b %Y}" if text else "",
         mcode=lambda n: f"M{n:04d}", bcode=lambda n: f"B{n:04d}")
     for rule, view, options in ROUTES:
@@ -61,211 +78,10 @@ def create_app(data_dir=None):
     return app
 
 
-# --- Request plumbing ---
-
-def get_db():
-    if "db" not in g:
-        g.db = lib.connect(current_app.config["DATABASE"])
-    return g.db
-
-
-def close_db(_error=None):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
-
-
-def rows(sql, *params):
-    return get_db().execute(sql, params).fetchall()
-
-
-def value(sql, *params):
-    return get_db().execute(sql, params).fetchone()[0]
-
-
-def csrf_token():
-    if "csrf" not in session:
-        session["csrf"] = secrets.token_urlsafe(24)
-    return session["csrf"]
-
-
-def password_stamp(user):
-    """Changes with the password, so a new password signs out old sessions."""
-    return hashlib.sha256((user["password_hash"] or "").encode()).hexdigest()[:16]
-
-
-def sign_in(user):
-    session.clear()
-    session["user"] = user["id"]
-    session["stamp"] = password_stamp(user)
-
-
-def has_librarian():
-    return get_db().execute("SELECT 1 FROM users WHERE role = 'librarian'").fetchone()
-
-
-def done(message, record=None):
-    """Tell the person it worked, and record what staff did in the activity log."""
-    flash(message, "ok")
-    if g.user and g.user["role"] == "librarian":
-        lib.log(get_db(), g.user["name"], record or message)
-
-
-class Throttle:
-    """After five wrong passwords, an email has to wait five minutes."""
-    LIMIT, WAIT = 5, 300
-
-    def __init__(self):
-        self.failures, self.lock = {}, threading.Lock()
-
-    def _recent(self, email):
-        return [t for t in self.failures.get(email, []) if t > time.monotonic() - self.WAIT]
-
-    def blocked(self, email):
-        with self.lock:
-            return len(self._recent(email)) >= self.LIMIT
-
-    def failed(self, email):
-        with self.lock:
-            if len(self.failures) > 5000:
-                self.failures = {e: self._recent(e) for e in self.failures if self._recent(e)}
-            self.failures[email] = self._recent(email) + [time.monotonic()]
-
-    def clear(self, email):
-        with self.lock:
-            self.failures.pop(email, None)
-
-
-def before_request():
-    if request.endpoint == "static":
-        return None
-    db = get_db()
-    g.settings = lib.get_settings(db)
-    g.user = None
-    if request.path.startswith("/api/"):
-        # Other programs send a key instead of signing in, and can only read.
-        kind, _, key = request.headers.get("Authorization", "").partition(" ")
-        g.api_key = lib.check_api_key(db, key.strip()) if kind.lower() == "bearer" else None
-        if not g.api_key:
-            return jsonify(error="Send a valid key as: Authorization: Bearer <key>"), 401
-        return None
-    if "user" in session:
-        user = db.execute("SELECT * FROM users WHERE id = ? AND active = 1",
-                          (session["user"],)).fetchone()
-        if user and session.get("stamp") == password_stamp(user):
-            g.user = user
-        else:
-            session.clear()
-    if request.method == "POST" and not hmac.compare_digest(
-            request.form.get("csrf", "").encode(), csrf_token().encode()):
-        abort(400, "This form has expired. Go back, reload the page and try again.")
-    if not has_librarian() and request.endpoint != "setup":
-        return redirect(url_for("setup"))
-    lib.refresh_holds(db)
-    return None
-
-
-def on_rule_error(error):
-    flash(str(error), "error")
-    return go_back()
-
-
-def go_back():
-    """Return to the page the form was on, if it was one of ours."""
-    parts = urlsplit(request.referrer or "")
-    if parts.netloc == request.host and parts.path.startswith("/"):
-        path = "/" + parts.path.lstrip("/")
-        return redirect(path + (f"?{parts.query}" if parts.query else ""))
-    return redirect(url_for("home"))
-
-
-def on_http_error(error):
-    if request.path.startswith("/api/"):
-        return jsonify(error=error.description), error.code
-    return render_template("error.html", error=error), error.code
-
-
-def route(rule, *, role=None, methods=("GET",)):
-    """Register a page. role: None = everyone, 'any' = signed in, 'librarian' = staff,
-    'admin' = librarians who can also change settings and accounts of other staff."""
-    def decorate(view):
-        @wraps(view)
-        def guarded(**kwargs):
-            if role and not g.user:
-                return redirect(url_for("login"))
-            if role in ("librarian", "admin") and g.user["role"] != "librarian":
-                abort(403)
-            if role == "admin" and not g.user["admin"]:
-                abort(403)
-            return view(**kwargs)
-        ROUTES.append((rule, guarded, {"methods": list(methods)}))
-        return view
-    return decorate
-
-
-def paginate(select, where, params, order):
-    """Fetch one page of rows. One extra row tells us if there is a next page."""
-    page = max(1, min(request.args.get("page", 1, type=int), 1_000_000))
-    found = rows(f"{select} WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
-                 *params, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE)
-    return found[:PAGE_SIZE], page, len(found) > PAGE_SIZE
-
-
-def like(text):
-    text = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{text}%"
-
-
-# --- Reading forms ---
-
-def field(name, label, required=False, limit=200):
-    text = " ".join(request.form.get(name, "").split())
-    if required and not text:
-        raise RuleError(f"{label} is required.")
-    if len(text) > limit:
-        raise RuleError(f"{label} is too long.")
-    return text
-
-
-def number(name, label, low, high, required=True):
-    text = field(name, label, required)
-    if not text:
-        return None
-    if not (text.isascii() and text.isdigit() and len(text) < 10 and low <= int(text) <= high):
-        raise RuleError(f"{label} must be a whole number from {low} to {high}.")
-    return int(text)
-
-
-def money_field(name, label, required=True):
-    text = field(name, label, required) or "0"
-    try:
-        cents = round(float(text) * 100)
-        if not 0 <= cents <= 10_000_000:
-            raise ValueError
-    except (ValueError, OverflowError):
-        raise RuleError(f"{label} must be an amount such as 0.25.") from None
-    return cents
-
-
-def new_password(name="password", required=True):
-    text = request.form.get(name, "")
-    if not text and not required:
-        return None
-    if not MIN_PASSWORD <= len(text) <= 200:
-        raise RuleError(f"The password must have at least {MIN_PASSWORD} characters.")
-    return generate_password_hash(text)
-
-
-def check_email(email):
-    if not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+", email):
-        raise RuleError("Enter a valid email address.")
-
-
-def person_fields():
-    email = field("email", "Email", True)
-    check_email(email)
-    return {"name": field("name", "Name", True), "email": email,
-            "phone": field("phone", "Phone"), "address": field("address", "Address")}
+def add_headers(response):
+    response.headers.setdefault("Content-Security-Policy", POLICY)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
 
 
 # --- Signing in ---
@@ -286,11 +102,43 @@ def setup():
         db.execute("UPDATE settings SET library_name = ?", (name,))
         if request.form.get("samples"):
             lib.add_sample_data(db)
+            add_reading_samples(db)
             lib.make_notices(db)
+            membership.make_notices(db)
         sign_in(db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
-        flash("Your library is ready.", "ok")
+        flash("Your library is ready." + (
+            f" {SAMPLE_NOTE}" if request.form.get("samples") else ""), "ok")
         return redirect(url_for("home"))
     return render_template("setup.html")
+
+
+SAMPLE_NOTE = ("Sample members: active@example.com, expired@example.com and noplan@example.com."
+               f" Their password is {SAMPLE_PASSWORD}")
+
+
+def add_reading_samples(db):
+    """Digital books and member accounts for trying the reader. Turns on test payments."""
+    folder, books = Path(current_app.config["BOOK_FILES"]), []
+    for name, values in (
+            ("guide.epub", {
+                "title": "A Reader's Guide to This Library", "author": "Town Library",
+                "category": "Guides", "year": 2026,
+                "description": "A short tour of the reader: turning pages, changing the text,"
+                               " leaving bookmarks and picking up where you stopped."}),
+            ("sonnets.txt", {
+                "title": "Six Sonnets", "author": "William Shakespeare", "category": "Poetry",
+                "year": 1609, "description": "Six of the best-known sonnets, one to a chapter."}),
+            ("care.pdf", {
+                "title": "Looking After Books", "author": "Town Library", "category": "Guides",
+                "year": 2026, "description": "Handling, shelving and small repairs, in a few"
+                                             " illustrated pages."})):
+        if rows("SELECT 1 FROM books WHERE title = ? AND digital <> ''", values["title"]):
+            continue
+        with open(SAMPLES / name, "rb") as file:
+            stored, kind = digital.store(file, folder, "sample")
+        books.append(({**values, "copies": 0}, stored, kind))
+    membership.add_samples(db, books, generate_password_hash(SAMPLE_PASSWORD))
+    db.execute("UPDATE settings SET payments = 'test' WHERE payments = 'off'")
 
 
 @route("/login", methods=("GET", "POST"))
@@ -356,16 +204,10 @@ def password():
 
 # --- Dashboard and lending desk ---
 
-LOANS = """SELECT l.*, b.title, b.author, u.name AS member FROM loans l
-    JOIN books b ON b.id = l.book_id JOIN users u ON u.id = l.member_id"""
-RESERVATIONS = """SELECT r.*, b.title, u.name AS member FROM reservations r
-    JOIN books b ON b.id = r.book_id JOIN users u ON u.id = r.member_id"""
-
-
 @route("/", role="any")
 def home():
     if g.user["role"] == "member":
-        return member_page(g.user)
+        return member_pages.library()
     now = lib.today().isoformat()
     stats = {
         "titles": value("SELECT COUNT(*) FROM books WHERE archived = 0"),
@@ -381,7 +223,12 @@ def home():
         ready=rows(f"{RESERVATIONS} WHERE r.status = 'ready' ORDER BY r.expires LIMIT 8"))
 
 
-@route("/desk", role="librarian", methods=("GET", "POST"))
+@route("/desk", role="librarian")
+def old_desk():
+    return redirect(url_for("desk", **request.args))
+
+
+@route("/issue", role="librarian", methods=("GET", "POST"))
 def desk():
     if request.method == "POST":
         db = get_db()
@@ -533,7 +380,12 @@ def book_filter(args):
         if (args.get(name) or "").isdecimal() and len(args[name]) < 5:
             where += f" AND b.year {sign} ?"
             params.append(int(args[name]))
-    if args.get("free"):
+    if args.get("author"):
+        where += " AND b.author LIKE ? ESCAPE '\\'"
+        params.append(like(args["author"].strip()[:200]))
+    if args.get("digital") or args.get("show") == "digital":
+        where += " AND b.digital <> ''"
+    if args.get("free") or args.get("show") == "shelf":
         where += f" AND {lib.AVAILABLE} > 0"
     return where, params
 
@@ -543,20 +395,9 @@ def books():
     sort = request.args.get("sort", "title")
     found, page, more = paginate(f"SELECT b.*, {lib.AVAILABLE} AS available FROM books b",
                                  *book_filter(request.args), SORTS.get(sort, SORTS["title"])[1])
-    return render_template("books.html", books=found, page=page, more=more, sort=sort,
+    page_name = "books.html" if g.user["role"] == "librarian" else "browse.html"
+    return render_template(page_name, books=found, page=page, more=more, sort=sort,
                            sorts=SORTS, categories=categories())
-
-
-def categories():
-    return [r[0] for r in rows("SELECT DISTINCT category FROM books"
-                               " WHERE archived = 0 AND category <> '' ORDER BY category")]
-
-
-def book_or_404(book_id):
-    found = lib.get_book(get_db(), book_id)
-    if not found or found["archived"]:
-        abort(404)
-    return found
 
 
 @route("/books/<int:book_id>", role="any")
@@ -564,7 +405,8 @@ def book(book_id):
     found = book_or_404(book_id)
     staff = g.user["role"] == "librarian"
     return render_template(
-        "book.html", book=found,
+        "book.html" if staff else "member_book.html", book=found, may_read=may_read(),
+        **member_pages.reading_state(book_id),
         waiting=value("SELECT COUNT(*) FROM reservations WHERE book_id = ?"
                       " AND status = 'waiting'", book_id),
         loans=rows(f"{LOANS} WHERE l.book_id = ? ORDER BY l.returned IS NOT NULL,"
@@ -593,7 +435,8 @@ def book_form(existing):
                 "publisher": field("publisher", "Publisher"),
                 "year": number("year", "Year", 1, 2100, required=False),
                 "shelf": field("shelf", "Shelf"),
-                "copies": number("copies", "Copies", 1, 10_000),
+                "copies": number("copies", "Copies", 0, 10_000),
+                "description": field("description", "Description", limit=2000),
             }, existing["id"] if existing else None)
         except RuleError as error:
             flash(str(error), "error")
@@ -602,6 +445,44 @@ def book_form(existing):
             return redirect(url_for("book", book_id=book_id))
     return render_template("book_form.html", existing=existing, values=values,
                            categories=categories()), status
+
+
+@route("/books/<int:book_id>/digital", role="librarian", methods=("POST",))
+def upload_digital(book_id):
+    found = book_or_404(book_id)
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        raise RuleError("Choose an EPUB, PDF or text file.")
+    name, kind = digital.store(upload.stream, current_app.config["BOOK_FILES"], book_id)
+    get_db().execute("UPDATE books SET digital = ?, digital_kind = ? WHERE id = ?",
+                     (name, kind, book_id))
+    if found["digital"]:
+        # A place in the old file means nothing in the new one.
+        get_db().execute("DELETE FROM progress WHERE book_id = ?", (book_id,))
+        get_db().execute("DELETE FROM bookmarks WHERE book_id = ?", (book_id,))
+        remove_file(found)
+    done("The digital book is ready to read.", f"Added a digital file to “{found['title']}”.")
+    return redirect(url_for("book", book_id=book_id))
+
+
+@route("/books/<int:book_id>/digital/remove", role="librarian", methods=("POST",))
+def remove_digital(book_id):
+    found = book_or_404(book_id)
+    if found["digital"]:
+        get_db().execute("UPDATE books SET digital = '', digital_kind = '' WHERE id = ?",
+                         (book_id,))
+        get_db().execute("DELETE FROM progress WHERE book_id = ?", (book_id,))
+        get_db().execute("DELETE FROM bookmarks WHERE book_id = ?", (book_id,))
+        remove_file(found)
+        done("Digital file removed.", f"Removed the digital file of “{found['title']}”.")
+    return redirect(url_for("book", book_id=book_id))
+
+
+def remove_file(found):
+    try:
+        book_file(found).unlink(missing_ok=True)
+    except OSError:
+        pass  # Windows refuses while someone is reading it. The file is no longer used.
 
 
 @route("/books/<int:book_id>/remove", role="librarian", methods=("POST",))
@@ -622,11 +503,18 @@ def members():
         where += (" AND (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\'"
                   " OR u.phone LIKE ? ESCAPE '\\')")
         params = [like(q)] * 3
+    plan, now = request.args.get("plan", ""), lib.today().isoformat()
+    if plan in ("active", "expired"):
+        where += f" AND {membership.UNTIL} {'>' if plan == 'active' else '<='} ?"
+        params = [*params, now]
+    elif plan == "none":
+        where += f" AND {membership.UNTIL} IS NULL"
     found, page, more = paginate(
         "SELECT u.*, (SELECT COUNT(*) FROM loans WHERE member_id = u.id"
-        " AND returned IS NULL) AS on_loan FROM users u",
+        f" AND returned IS NULL) AS on_loan, {membership.UNTIL} AS until FROM users u",
         where, params, "u.pending DESC, u.active DESC, u.name COLLATE NOCASE, u.id")
-    return render_template("members.html", members=found, page=page, more=more, q=q)
+    return render_template("members.html", members=found, page=page, more=more, q=q,
+                           plan=plan)
 
 
 def member_or_404(member_id):
@@ -649,9 +537,39 @@ def member_page(person):
         reservations=rows(f"{RESERVATIONS} WHERE r.member_id = ?"
                           " AND r.status IN ('waiting', 'ready') ORDER BY r.id", person["id"]),
         owed=lib.unpaid_fines(get_db(), person["id"]),
-        suggestions=suggestions(person) if g.user["role"] == "member" else [],
-        notices=rows("SELECT * FROM notices WHERE member_id = ? AND (seen = 0 OR ?)"
-                     " ORDER BY id DESC LIMIT 20", person["id"], g.user["role"] == "librarian"))
+        plan=membership.status(get_db(), person["id"]),
+        payments=membership.history(get_db(), person["id"]),
+        desk_methods=membership.DESK_METHODS,
+        notices=rows("SELECT * FROM notices WHERE member_id = ? ORDER BY id DESC LIMIT 20",
+                     person["id"]) if g.user["role"] == "librarian" else [])
+
+
+@route("/my-loans", role="member")
+def my_loans():
+    return member_page(g.user)
+
+
+@route("/members/<int:member_id>/membership", role="librarian", methods=("POST",))
+def activate_membership(member_id):
+    person = member_or_404(member_id)
+    row = membership.activate(get_db(), member_id, request.form.get("plan"),
+                              request.form.get("method"), g.user["name"])
+    plan = membership.PLANS[row["plan"]]
+    ends = f"{date.fromisoformat(row['ends']):%d %b %Y}"
+    done(f"{plan.name} recorded. {person['name']} can read until {ends}.",
+         f"Recorded the {plan.name} (${row['amount'] / 100:,.2f}) for {person['name']},"
+         f" until {ends}.")
+    return go_back()
+
+
+@route("/memberships/<int:membership_id>/void", role="librarian", methods=("POST",))
+def void_membership(membership_id):
+    row = membership.void(get_db(), membership_id)
+    name = lib.get_member(get_db(), row["member_id"])["name"]
+    done("Payment cancelled. This doesn't send any money back.",
+         f"Cancelled {name}'s {membership.PLANS[row['plan']].name} payment"
+         f" of ${row['amount'] / 100:,.2f}.")
+    return go_back()
 
 
 @route("/members/new", role="librarian", methods=("GET", "POST"))
@@ -699,48 +617,6 @@ def decline(member_id):
     return redirect(url_for("members"))
 
 
-@route("/profile", role="any", methods=("GET", "POST"))
-def profile():
-    if g.user["role"] != "member":
-        return redirect(url_for("password"))
-    if request.method == "POST":
-        email = field("email", "Email", True)
-        check_email(email)
-        known = categories()
-        favourites = [c for c in request.form.getlist("favourites") if c in known]
-        db = get_db()
-        lib.save_user(db, "member", {
-            "name": g.user["name"], "email": email, "phone": field("phone", "Phone"),
-            "address": field("address", "Address")}, user_id=g.user["id"])
-        db.execute("UPDATE users SET email_notices = ?, favourites = ? WHERE id = ?",
-                   (int("email_notices" in request.form), "\n".join(favourites), g.user["id"]))
-        done("Your details are saved.")
-        return redirect(url_for("profile"))
-    return render_template("profile.html", categories=categories(),
-                           favourites=g.user["favourites"].split("\n"))
-
-
-@route("/notices/seen", role="any", methods=("POST",))
-def notices_seen():
-    get_db().execute("UPDATE notices SET seen = 1 WHERE member_id = ?", (g.user["id"],))
-    return redirect(url_for("home"))
-
-
-def suggestions(person):
-    """Books on the shelf in the member's favourite categories, most borrowed first."""
-    liked = [c for c in person["favourites"].split("\n") if c] or [r[0] for r in rows(
-        "SELECT b.category FROM loans l JOIN books b ON b.id = l.book_id"
-        " WHERE l.member_id = ? AND b.category <> '' GROUP BY b.category"
-        " ORDER BY COUNT(*) DESC LIMIT 2", person["id"])]
-    if not liked:
-        return []
-    return rows(f"SELECT b.*, (SELECT COUNT(*) FROM loans WHERE book_id = b.id) AS n FROM books b"
-                f" WHERE b.archived = 0 AND b.category IN ({', '.join('?' * len(liked))})"
-                f" AND {lib.AVAILABLE} > 0 AND NOT EXISTS"
-                " (SELECT 1 FROM loans WHERE book_id = b.id AND member_id = ?)"
-                " ORDER BY n DESC, b.title LIMIT 6", *liked, person["id"])
-
-
 # --- Reports ---
 
 @route("/reports", role="librarian")
@@ -752,8 +628,20 @@ def reports():
     since = (lib.today() - timedelta(days=days)).isoformat() if days else ""
     returned = "SELECT COUNT(*) FROM loans WHERE returned >= ?"
     total = value(returned, since)
+    real = "status = 'paid' AND method <> 'test' AND paid >= ?"
+    sold = {row["plan"]: row for row in rows(
+        "SELECT plan, COUNT(*) AS n, SUM(amount) AS total FROM memberships"
+        f" WHERE {real} GROUP BY plan", since)}
     return render_template(
-        "reports.html", span=span,
+        "reports.html", span=span, sold=sold,
+        revenue=sum(row["total"] for row in sold.values()),
+        tests=value("SELECT COUNT(*) FROM memberships WHERE status = 'paid' AND method = 'test'"
+                    " AND paid >= ?", since),
+        subscribers=value(f"SELECT COUNT(*) FROM users u WHERE u.active = 1"
+                          f" AND {membership.UNTIL} > ?", lib.today().isoformat()),
+        revenue_months=rows("SELECT substr(paid, 1, 7) AS month, SUM(amount) AS n"
+                            f" FROM memberships WHERE {real}"
+                            " GROUP BY month ORDER BY month DESC LIMIT 12", since),
         stats={
             "issued": value("SELECT COUNT(*) FROM loans WHERE issued >= ?", since),
             "returned": total,
@@ -780,13 +668,17 @@ def reports():
 
 
 EXPORTS = {
-    "books": "SELECT id, title, author, isbn, category, publisher, year, shelf, copies"
-             " FROM books WHERE archived = 0 ORDER BY id",
+    "books": "SELECT id, title, author, isbn, category, publisher, year, shelf, copies,"
+             " description, digital_kind FROM books WHERE archived = 0 ORDER BY id",
     "members": "SELECT id, name, email, phone, address, joined, active FROM users"
                " WHERE role = 'member' ORDER BY id",
     "loans": "SELECT l.id, b.title, u.name AS member, l.issued, l.due, l.returned, l.renewals,"
              " l.fine / 100.0 AS fine, l.fine_paid FROM loans l JOIN books b ON b.id = l.book_id"
              " JOIN users u ON u.id = l.member_id ORDER BY l.id",
+    "payments": "SELECT p.id, u.name AS member, p.plan, p.amount / 100.0 AS usd, p.method,"
+                " p.status, p.paid, p.starts, p.ends, p.recorded_by FROM memberships p"
+                " JOIN users u ON u.id = p.member_id WHERE p.status IN ('paid', 'void')"
+                " ORDER BY p.id",
     "orders": "SELECT id, title, author, isbn, category, supplier, quantity, cost / 100.0 AS cost,"
               " ordered, status, closed FROM orders ORDER BY id",
 }
@@ -870,6 +762,33 @@ def email_settings():
     return redirect(url_for("settings"))
 
 
+@route("/settings/payments", role="admin", methods=("POST",))
+def payment_settings():
+    mode = request.form.get("payments")
+    if mode not in ("off", "test", "stripe"):
+        abort(400)
+    # Saved keys are never shown, so an empty box keeps them.
+    key = field("stripe_key", "Secret key") or g.settings["stripe_key"]
+    webhook = field("stripe_webhook", "Webhook secret") or g.settings["stripe_webhook"]
+    if key and not re.fullmatch(r"(sk|rk)_(test|live)_\w+", key):
+        raise RuleError("The Stripe secret key starts with sk_test_ or sk_live_.")
+    if webhook and not webhook.startswith("whsec_"):
+        raise RuleError("The Stripe webhook secret starts with whsec_.")
+    if mode == "stripe" and not key:
+        raise RuleError("Enter your Stripe secret key to take online payments.")
+    get_db().execute("UPDATE settings SET payments = ?, stripe_key = ?, stripe_webhook = ?",
+                     (mode, key, webhook))
+    done("Payment settings saved.", f"Set online payments to: {mode}.")
+    return redirect(url_for("settings"))
+
+
+@route("/settings/samples", role="admin", methods=("POST",))
+def add_samples():
+    add_reading_samples(get_db())
+    done(SAMPLE_NOTE, "Added sample members and digital books.")
+    return redirect(url_for("settings"))
+
+
 @route("/staff", role="admin", methods=("POST",))
 def add_staff():
     db = get_db()
@@ -905,21 +824,30 @@ def activity():
 
 @route("/backup", role="admin", methods=("POST",))
 def backup():
-    """A complete copy of the library file, safe to take while people are working."""
+    """The library file and the digital books in one ZIP, safe to take while people work."""
     handle, name = tempfile.mkstemp(suffix=".db")
     os.close(handle)
+    result = tempfile.TemporaryFile()  # deletes itself when it is closed
     try:
         copy = lib.connect(name)
         try:
             get_db().backup(copy)
         finally:
             copy.close()
-        data = Path(name).read_bytes()
+        with zipfile.ZipFile(result, "w") as archive:
+            archive.write(name, "library.db", zipfile.ZIP_DEFLATED)
+            for row in rows("SELECT digital FROM books WHERE digital <> ''"):
+                if book_file(row).exists():
+                    archive.write(book_file(row), f"books/{row['digital']}")
+    except BaseException:
+        result.close()
+        raise
     finally:
         os.unlink(name)
+    result.seek(0)
     lib.log(get_db(), g.user["name"], "Downloaded a backup.")
-    return Response(data, mimetype="application/octet-stream", headers={
-        "Content-Disposition": f"attachment; filename=library-backup-{lib.today()}.db"})
+    return send_file(result, "application/zip", as_attachment=True,
+                     download_name=f"library-backup-{lib.today()}.zip")
 
 
 # --- Stock and orders ---
@@ -1029,11 +957,11 @@ def read_csv(read):
     return items, problems
 
 
-def cell(row, name, required=False):
+def cell(row, name, required=False, limit=200):
     text = row.get(name, "")
     if required and not text:
         raise RuleError(f"{name} is missing.")
-    if len(text) > 200:
+    if len(text) > limit:
         raise RuleError(f"{name} is too long.")
     # Undo the guard that our own CSV export adds.
     return text[1:] if text[:1] == "'" and text[1:2] in ("=", "+", "-", "@") else text
@@ -1052,7 +980,8 @@ def read_book(row):
     return {"title": cell(row, "title", True), "author": cell(row, "author", True),
             "isbn": lib.clean_isbn(cell(row, "isbn")), "category": cell(row, "category"),
             "publisher": cell(row, "publisher"), "year": whole(row, "year", 1, 2100, None),
-            "shelf": cell(row, "shelf"), "copies": whole(row, "copies", 1, 10_000, 1)}
+            "shelf": cell(row, "shelf"), "copies": whole(row, "copies", 0, 10_000, 1),
+            "description": cell(row, "description", limit=2000)}
 
 
 def read_member(row):
@@ -1090,7 +1019,8 @@ def need_people():
 
 
 API_BOOK = ("SELECT b.id, b.title, b.author, b.isbn, b.category, b.publisher, b.year, b.shelf,"
-            f" b.copies, {lib.AVAILABLE} AS available FROM books b")
+            f" b.copies, {lib.AVAILABLE} AS available, b.description,"
+            " b.digital_kind AS digital FROM books b")
 
 
 @route("/api/books")
@@ -1107,7 +1037,8 @@ def api_book(book_id):
 @route("/api/members")
 def api_members():
     need_people()
-    return api_page("SELECT id, name, email, phone, address, joined, active FROM users",
+    return api_page("SELECT id, name, email, phone, address, joined, active,"
+                    f" {membership.UNTIL} AS membership_until FROM users u",
                     "role = 'member' AND pending = 0", [], "id")
 
 

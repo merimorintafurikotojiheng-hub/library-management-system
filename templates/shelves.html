@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}My shelves{% endblock %}
+{% block main %}
+<h1>My shelves</h1>
+{% for key, books in shelves.items() %}<section{% if loop.first %} class="first"{% endif %}><h2>{{ {'saved': 'Saved / Reading List'}.get(key, SHELVES[key]) }}</h2>
+{% if books %}{{ ui.covers(books) }}{% else %}<p class="empty">{{ {'reading': 'Books you open in the reader appear here.', 'saved': 'Save a book from its page to read it later.', 'finished': 'Books you finish appear here.'}[key] }}</p>{% endif %}</section>{% endfor %}
+{% endblock %}

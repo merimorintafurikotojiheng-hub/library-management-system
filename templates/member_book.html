@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ book.title }}{% endblock %}
+{% block main %}
+<div class="detail">
+  {{ ui.cover(book, link=false, note=false) }}
+  <div>
+    <h1>{{ book.title }}</h1><p class="lead">{{ book.author }}</p>
+    {% if book.description %}<p class="about">{{ book.description }}</p>{% endif %}
+    <div class="actions">
+      {% if book.digital %}<a class="button" href="{{ url_for('read', book_id=book.id) }}">{{ 'Continue reading' if progress and may_read else 'Read Now' }}</a>{% endif %}
+      <form method="post" action="{{ url_for('set_shelf', book_id=book.id) }}" class="shelf">{{ ui.csrf_field() }}
+        <select name="shelf" aria-label="Shelf">{% if not shelf %}<option value="saved">Add to a shelf</option>{% endif %}{% for key, label in SHELVES.items() %}<option value="{{ key }}" {% if key == shelf %}selected{% endif %}>{{ label }}</option>{% endfor %}{% if shelf %}<option value="">Not on a shelf</option>{% endif %}</select>
+        <button class="quiet">Save</button></form>
+    </div>
+    {% if book.digital and not may_read %}<p class="muted">Reading online needs a membership. <a href="{{ url_for('plans') }}">Compare plans</a></p>{% endif %}
+    {% if progress %}<p class="muted">You are {{ progress.percent|round|int }}% of the way through.</p>{% endif %}
+    <dl class="facts">
+      {% if book.digital %}<div><dt>Digital copy</dt><dd>{{ KINDS[book.digital_kind] }}</dd></div>{% endif %}
+      {% if book.copies %}<div><dt>Printed copies</dt><dd>{{ book.available }} of {{ book.copies }} on the shelf</dd></div>{% endif %}
+      {% for label, text in [('Genre', book.category), ('Shelf', book.shelf), ('Year', book.year), ('Publisher', book.publisher), ('ISBN', book.isbn), ('Code', book.id|bcode)] if text %}
+      <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+    </dl>
+    {% if book.copies %}<section><h2>Borrow the printed book</h2>
+      {% if book.available > 0 %}<p>A copy is on the shelf. Bring it to the desk with your member code, {{ me.id|mcode }}.</p>
+      {% else %}<p>Every copy is out or on hold{% if waiting %}, and {{ waiting }} {{ 'person is' if waiting == 1 else 'people are' }} waiting{% endif %}. Reserve it, and the next free copy is held for you for {{ settings.hold_days }} days.</p>
+      {{ ui.action(url_for('reserve', book_id=book.id), 'Reserve', '', 'primary') }}{% endif %}</section>{% endif %}
+  </div>
+</div>
+{% endblock %}

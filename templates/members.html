@@ -2,13 +2,13 @@
 {% block title %}Members{% endblock %}
 {% block main %}
 <div class="head"><h1>Members</h1><div class="actions"><a class="button quiet" href="{{ url_for('import_list') }}">Import a list</a><a class="button" href="{{ url_for('new_member') }}">Add a member</a></div></div>
-<form class="search" role="search"><input type="search" name="q" value="{{ q }}" placeholder="Name, email or phone" aria-label="Search members"><button>Search</button></form>
+<form class="search" role="search"><input type="search" name="q" value="{{ q }}" placeholder="Name, email or phone" aria-label="Search members"><select name="plan" aria-label="Membership"><option value="">Any membership</option>{% for key, label in [('active', 'Active plan'), ('expired', 'Expired plan'), ('none', 'No plan')] %}<option value="{{ key }}" {% if plan == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button>Search</button></form>
 {% if members %}
 <div class="scroll"><table>
-  <thead><tr><th>Name</th><th>Code</th><th>Phone</th><th>Joined</th><th class="num">On loan</th></tr></thead>
+  <thead><tr><th>Name</th><th>Code</th><th>Phone</th><th>Joined</th><th>Membership</th><th class="num">On loan</th></tr></thead>
   <tbody>{% for m in members %}
   <tr><td class="main-cell"><a href="{{ url_for('member', member_id=m.id) }}">{{ m.name }}</a><small>{{ m.email }}{% if m.pending %} (waiting for approval){% elif not m.active %} (inactive){% endif %}</small></td>
-    <td class="date">{{ m.id|mcode }}</td><td>{{ m.phone }}</td><td class="date">{{ m.joined|day }}</td><td class="num">{{ m.on_loan }}</td></tr>
+    <td class="date">{{ m.id|mcode }}</td><td>{{ m.phone }}</td><td class="date">{{ m.joined|day }}</td><td class="date">{% if m.until %}{% if m.until > today %}<span class="tag on">Active</span><small>until {{ m.until|day }}</small>{% else %}<span class="tag off">Expired</span><small>{{ m.until|day }}</small>{% endif %}{% else %}<span class="muted">None</span>{% endif %}</td><td class="num">{{ m.on_loan }}</td></tr>
   {% endfor %}</tbody>
 </table></div>
 {% else %}<p class="empty">No members match.</p>{% endif %}

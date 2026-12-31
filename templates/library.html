@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}My library{% endblock %}
+{% block main %}
+<h1>Welcome, {{ me.name }}</h1>
+{% if notices %}<div class="notices">
+  <ul>{% for n in notices %}<li><strong>{{ n.subject }}</strong> {{ n.body }}</li>{% endfor %}</ul>
+  {{ ui.action(url_for('notices_seen'), 'Mark as read') }}
+</div>{% endif %}
+<p class="strip">{% if plan.state == 'active' %}Your {{ plan.plan.name }} is active until {{ plan.ends|day }}. <a href="{{ url_for('plans') }}">See membership</a>
+{% elif plan.state == 'expired' %}Your membership ended on {{ plan.ends|day }}. Your lists and places are saved. <a href="{{ url_for('plans') }}">Renew to keep reading</a>
+{% else %}Read every digital book from {{ PLANS.month.price|usd }} a month. <a href="{{ url_for('plans') }}">Compare plans</a>{% endif %}
+{% if on_loan %}<br>You have {{ on_loan }} printed book{{ '' if on_loan == 1 else 's' }} on loan. <a href="{{ url_for('my_loans') }}">See due dates</a>{% endif %}</p>
+{% if reading %}<section><h2>Continue reading</h2><ul class="resume">
+  {% for b in reading %}<li>{{ ui.cover(b, note=false) }}<div><a href="{{ url_for('book', book_id=b.id) }}"><strong>{{ b.title }}</strong></a><small>{{ b.author }}</small>
+    {% if b.digital %}<progress max="100" value="{{ b.percent or 0 }}" aria-label="Read so far"></progress><small>{{ (b.percent or 0)|round|int }}% read</small>
+    <a class="button small" href="{{ url_for('read', book_id=b.id) }}">Continue</a>{% endif %}</div></li>{% endfor %}
+</ul></section>{% endif %}
+{% if saved %}<section><h2>Saved for later</h2>{{ ui.covers(saved) }}</section>{% endif %}
+{% if online %}<section><h2>Read online</h2>{{ ui.covers(online) }}</section>{% endif %}
+{% if suggestions %}<section><h2>You might like</h2>{{ ui.covers(suggestions) }}</section>{% endif %}
+{% if not (reading or saved or online or suggestions) %}<p class="empty">Your library is empty for now. <a href="{{ url_for('books') }}">Browse the books</a>.</p>{% endif %}
+{% endblock %}

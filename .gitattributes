@@ -1,1 +1,5 @@
 *.bat text eol=crlf
+*.epub binary
+*.pdf binary
+*.mjs -diff
+samples/*.txt text eol=lf

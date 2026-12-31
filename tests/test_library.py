@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
@@ -204,7 +205,7 @@ class Web(Base):
     def test_every_page_opens(self):
         self.set_up_library()
         lib.add_sample_data(self.db)
-        for path in ("/", "/desk", "/loans", "/loans?show=overdue", "/loans?show=returned",
+        for path in ("/", "/issue", "/loans", "/loans?show=overdue", "/loans?show=returned",
                      "/loans?show=fines&q=x", "/reservations", "/books", "/books?q=the&free=1",
                      "/books/1", "/books/1/edit", "/books/new", "/members", "/members/1",
                      "/members/1/edit", "/members/new", "/reports", "/settings", "/password",
@@ -225,8 +226,8 @@ class Web(Base):
         self.assertIn("&lt;b&gt;Bold", page.text)
         self.assertIn("already uses this ISBN", self.post(
             "/books/new", title="Two", author="Z", copies="1", isbn="978000").text)
-        self.assertIn("Issued", self.post("/desk", member="ann", book="978-000").text)
-        self.assertIn("No member matches", self.post("/desk", member="nobody", book="B1").text)
+        self.assertIn("Issued", self.post("/issue", member="ann", book="978-000").text)
+        self.assertIn("No member matches", self.post("/issue", member="nobody", book="B1").text)
         loan = self.db.execute("SELECT id FROM loans").fetchone()[0]
         self.wait(15)
         self.assertIn("$0.25", self.post(f"/loans/{loan}/return").text)
@@ -235,7 +236,7 @@ class Web(Base):
     def test_member_sees_and_changes_only_their_own(self):
         self.set_up_library()
         ann = self.member_client()
-        for path in ("/members", "/desk", "/loans", "/reports", "/settings", "/export/loans.csv",
+        for path in ("/members", "/issue", "/loans", "/reports", "/settings", "/export/loans.csv",
                      "/stock", "/orders/new", "/import", "/activity",
                      f"/members/{self.ann}", "/books/new"):
             with self.subTest(path):
@@ -403,7 +404,8 @@ class Web(Base):
 
     def test_backup_opens(self):
         self.set_up_library()
-        data = self.post("/backup").data
+        with zipfile.ZipFile(io.BytesIO(self.post("/backup").data)) as archive:
+            data = archive.read("library.db")
         copy = sqlite3.connect(":memory:")
         self.addCleanup(copy.close)
         copy.deserialize(data)

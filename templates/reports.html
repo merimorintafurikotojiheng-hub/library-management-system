@@ -12,7 +12,7 @@
 <nav class="tabs" aria-label="Period">{% for key, label in [('month', 'Last 30 days'), ('year', 'Last 12 months'), ('all', 'All time')] %}
   <a href="{{ url_for('reports', span=key) }}" {% if span == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 <dl class="facts">
-  {% for label, text in [('Books issued', stats.issued), ('Books returned', stats.returned), ('Returned on time', stats.on_time ~ '%' if stats.on_time is not none else 'No returns yet'), ('Fines collected', stats.collected|money), ('Fines unpaid now', stats.owed|money), ('Spent on orders', stats.spent|money)] %}
+  {% for label, text in [('Books issued', stats.issued), ('Books returned', stats.returned), ('Returned on time', stats.on_time ~ '%' if stats.on_time is not none else 'No returns yet'), ('Fines collected', stats.collected|money), ('Fines unpaid now', stats.owed|money), ('Spent on orders', stats.spent|money), ('Subscription revenue', revenue|usd), ('Members with a plan now', subscribers)] %}
   <div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}
 </dl>
 <div class="columns">
@@ -20,7 +20,14 @@
 {% call(r) ranking('Most borrowed categories', genres, 'Category') %}{{ r.name }}{% endcall %}
 {% call(r) ranking('Loans by month', months, 'Month') %}{{ (r.month ~ '-01')|day|replace('01 ', '', 1) }}{% endcall %}
 {% call(r) ranking('Most active members', readers, 'Member') %}<a href="{{ url_for('member', member_id=r.id) }}">{{ r.name }}</a>{% endcall %}
+<section><h2>Subscription revenue</h2>
+<table class="ranking money"><thead><tr><th>Plan</th><th class="num">Sold</th><th class="num">Revenue</th></tr></thead><tbody>
+{% for key, p in PLANS.items() %}<tr><td>{{ p.name }}</td><td class="num">{{ sold[key].n if key in sold else 0 }}</td><td class="num">{{ (sold[key].total if key in sold else 0)|usd }}</td></tr>{% endfor %}
+<tr><td><strong>Total</strong></td><td></td><td class="num"><strong>{{ revenue|usd }}</strong></td></tr></tbody></table>
+{% if tests %}<p class="muted">{{ tests }} test payment{{ ' is' if tests == 1 else 's are' }} not counted.</p>{% endif %}</section>
+<section><h2>Revenue by month</h2>{% if revenue_months %}{% set top = revenue_months|map(attribute='n')|max %}<table class="ranking"><tbody>
+{% for r in revenue_months %}<tr><td>{{ (r.month ~ '-01')|day|replace('01 ', '', 1) }}</td><td><span class="bar"><meter min="0" max="{{ top }}" value="{{ r.n }}"></meter>{{ r.n|usd }}</span></td></tr>{% endfor %}</tbody></table>{% else %}<p class="empty">No plans sold in this period.</p>{% endif %}</section>
 <section><h2>Download as a spreadsheet</h2>
-  <p class="actions">{% for name in ['books', 'members', 'loans', 'orders'] %}<a class="button quiet" href="{{ url_for('export', name=name) }}">{{ name|capitalize }} (CSV)</a>{% endfor %}</p></section>
+  <p class="actions">{% for name in ['books', 'members', 'loans', 'orders', 'payments'] %}<a class="button quiet" href="{{ url_for('export', name=name) }}">{{ name|capitalize }} (CSV)</a>{% endfor %}</p></section>
 </div>
 {% endblock %}
